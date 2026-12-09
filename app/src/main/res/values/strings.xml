@@ -121,6 +121,7 @@
     <string name="version_label">版本 %s</string>
     <string name="platform_accounts">平台账号</string>
     <string name="platform_accounts_hint">每个平台独立登录，登录后在对应平台内搜索、播放与收藏。退出某个平台不影响其他平台。</string>
+    <string name="platform_logged_in_count">已登录 %1$d 个平台，点击管理</string>
     <string name="login_done">完成</string>
     <string name="login_not_ready">登录状态尚未生效，请完成登录后稍等片刻再点完成</string>
     <string name="all_platforms">全部平台</string>

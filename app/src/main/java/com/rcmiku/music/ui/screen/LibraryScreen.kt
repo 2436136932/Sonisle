@@ -94,7 +94,7 @@ fun LibraryScreen(
                 Card(
                     modifier = Modifier
                         .padding(24.dp)
-                        .clickable { navController.navigate(Screen.Login.route) },
+                        .clickable { navController.navigate(Screen.PlatformAccounts.route) },
                     shape = MaterialTheme.shapes.extraLarge,
                     colors = CardDefaults.cardColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerLow

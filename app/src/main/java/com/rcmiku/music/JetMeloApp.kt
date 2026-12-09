@@ -18,6 +18,7 @@ import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.UserAgentUtil
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
+import com.rcmiku.ncmapi.platform.PlatformId
 import com.rcmiku.ncmapi.utils.CookieKeys
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.FileProvider
@@ -58,7 +59,15 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
                     if (cookieMap?.containsKey(CookieKeys.MUSIC_U) == true) {
                         CookieProvider.init(cookieMap)
                     } else {
-                        CookieProvider.clear()
+                        // 新版把网易云会话存在 platform_session_netease 里。
+                        // 旧键为空时不能直接清空，否则会把 PlatformManager 刚恢复的会话抹掉，
+                        // 表现为"登录成功但重启后又变回未登录"。
+                        val platformSession = PlatformManager.sessionOf(PlatformId.NETEASE)
+                        if (platformSession[CookieKeys.MUSIC_U] != null) {
+                            CookieProvider.init(platformSession)
+                        } else {
+                            CookieProvider.clear()
+                        }
                     }
                 }
         }

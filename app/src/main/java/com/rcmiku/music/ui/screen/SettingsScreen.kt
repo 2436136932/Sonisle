@@ -42,6 +42,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -83,6 +86,7 @@ import com.rcmiku.music.ui.icons.Update
 import com.rcmiku.music.ui.icons.UserRound
 import com.rcmiku.music.ui.icons.VipUser
 import com.rcmiku.music.update.UpdateInfo
+import com.rcmiku.music.platform.PlatformManager
 import com.rcmiku.music.update.UpdateApi
 import com.rcmiku.music.update.ApkDownloadState
 import com.rcmiku.music.update.UpdateInstaller
@@ -132,6 +136,17 @@ fun SettingsScreen(navController: NavHostController) {
     var updateResultMessage by remember { mutableStateOf<String?>(null) }
     var updateDialogInfo by remember { mutableStateOf<UpdateInfo?>(null) }
     var updateDownloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
+
+    // 已登录的平台数量：从账号页返回后要能刷新，否则设置里的文案会停在旧状态。
+    var loggedInPlatformCount by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            loggedInPlatformCount = withContext(Dispatchers.IO) {
+                PlatformManager.all().count { it.isLoggedIn() }
+            }
+        }
+    }
     val updateSubtitle = if (checkingUpdate) {
         stringResource(R.string.update_checking)
     } else {
@@ -164,15 +179,15 @@ fun SettingsScreen(navController: NavHostController) {
             onClick = { showThemeSeedDialog = true }
         ),
         SettingItemData(
-            title = stringResource(if (ncmCookie.isNotEmpty()) R.string.logout else R.string.login),
-            imageVector = if (ncmCookie.isNotEmpty()) Logout else Login,
-            onClick = {
-                if (ncmCookie.isNotEmpty()) {
-                    logout = true
-                } else {
-                    navController.navigate(Screen.Login.route)
-                }
-            }
+            // 统一入口：点「登录」进入多平台账号页，不再只跳网易云。
+            title = stringResource(if (loggedInPlatformCount > 0) R.string.platform_accounts else R.string.login),
+            subtitle = if (loggedInPlatformCount > 0) {
+                stringResource(R.string.platform_logged_in_count, loggedInPlatformCount)
+            } else {
+                stringResource(R.string.platform_accounts_hint)
+            },
+            imageVector = if (loggedInPlatformCount > 0) Logout else Login,
+            onClick = { navController.navigate(Screen.PlatformAccounts.route) }
         ),
         SettingItemData(
             title = stringResource(R.string.command_button),
@@ -274,12 +289,6 @@ fun SettingsScreen(navController: NavHostController) {
     )
 
     val settingsItems = listOf(
-        SettingItemData(
-            title = stringResource(R.string.platform_accounts),
-            subtitle = stringResource(R.string.platform_accounts_hint),
-            imageVector = VipUser,
-            onClick = { navController.navigate(Screen.PlatformAccounts.route) }
-        ),
         SettingItemData(
             title = stringResource(R.string.offline_manager),
             imageVector = AudioLines,

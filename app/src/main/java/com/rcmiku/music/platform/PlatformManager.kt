@@ -76,6 +76,10 @@ object PlatformManager {
         platform(platform)?.logout()
     }
 
+    /** 读取某平台已保存的会话，供启动时恢复或兼容旧存储路径。 */
+    fun sessionOf(platform: PlatformId): Map<String, String> =
+        if (::sessions.isInitialized) sessions.get(platform) else emptyMap()
+
     /** 各平台账号状态，用于账号列表。 */
     suspend fun accountStates(): List<PlatformAccountState> = coroutineScope {
         all().map { platform ->
