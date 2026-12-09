@@ -1,0 +1,323 @@
+package com.rcmiku.music.ui.screen
+
+import android.annotation.SuppressLint
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.navigation.NavController
+import com.rcmiku.music.R
+import com.rcmiku.music.platform.PlatformManager
+import com.rcmiku.ncmapi.platform.PlatformAccountState
+import com.rcmiku.ncmapi.platform.PlatformId
+import com.rcmiku.ncmapi.utils.CookieKeys
+import com.rcmiku.ncmapi.utils.parseCookieString
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 多平台账号页。
+ *
+ * 登录方式按"同机优先"设计：直接在这台手机的 WebView 里打开平台官方登录页，
+ * 用户用手机号 / 短信 / 平台自带的扫码完成登录。
+ * 平台只允许 App 内扫码时（例如需要另一台设备扫），在下方提供明确提示，
+ * 不会把"打开了网页"当成"已登录"。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlatformAccountsScreen(navController: NavController) {
+    var accounts by remember { mutableStateOf<List<PlatformAccountState>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var loginTarget by remember { mutableStateOf<PlatformId?>(null) }
+    val scope = rememberCoroutineScope()
+
+    suspend fun refresh() {
+        loading = true
+        accounts = withContext(Dispatchers.IO) { PlatformManager.accountStates() }
+        loading = false
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+
+    if (loginTarget != null) {
+        PlatformLoginWebView(
+            platform = loginTarget!!,
+            onBack = { loginTarget = null },
+            onSuccess = {
+                loginTarget = null
+                scope.launch { refresh() }
+            },
+        )
+        return
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(R.string.platform_accounts)) },
+                navigationIcon = {
+                    IconButton(onClick = { navController.navigateUp() }) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = stringResource(R.string.platform_accounts_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+
+            if (loading) {
+                Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            PlatformId.entries.forEach { platform ->
+                val state = accounts.firstOrNull { it.platform == platform }
+                PlatformAccountCard(
+                    platform = platform,
+                    state = state,
+                    onLogin = { loginTarget = platform },
+                    onLogout = {
+                        PlatformManager.logout(platform)
+                        scope.launch { refresh() }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlatformAccountCard(
+    platform: PlatformId,
+    state: PlatformAccountState?,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    val loggedIn = state?.loggedIn == true
+    Card(
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainer
+        ),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        text = platform.displayName,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        text = when {
+                            loggedIn -> state?.nickname.orEmpty().ifBlank { "已登录" }
+                            state?.errorMessage?.isNotBlank() == true -> state.errorMessage
+                            else -> "未登录"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (loggedIn) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                if (state?.vipLabel?.isNotBlank() == true) {
+                    Text(
+                        text = state.vipLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.tertiary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                }
+                if (loggedIn) {
+                    OutlinedButton(onClick = onLogout) {
+                        Text(stringResource(R.string.logout))
+                    }
+                } else {
+                    Button(onClick = onLogin) {
+                        Text(stringResource(R.string.login))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 单个平台的登录 WebView。
+ *
+ * 登录成功的判断是"拿到了该平台的关键 Cookie"，而不是"页面加载完成"。
+ * 关键 Cookie 缺失时提示用户继续完成登录，不误判成功。
+ */
+@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PlatformLoginWebView(
+    platform: PlatformId,
+    onBack: () -> Unit,
+    onSuccess: () -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var webView: WebView? = null
+    var status by remember { mutableStateOf("") }
+
+    fun requiredCookiesPresent(cookies: Map<String, String>): Boolean = when (platform) {
+        PlatformId.NETEASE -> cookies.containsKey(CookieKeys.MUSIC_U)
+        PlatformId.QQ -> cookies["uin"].orEmpty().isNotBlank() && cookies["qm_keyst"].orEmpty().isNotBlank()
+        PlatformId.MIGU -> cookies["userId"].orEmpty().isNotBlank() &&
+            cookies["migu_sso_token"].orEmpty().isNotBlank()
+        PlatformId.BILIBILI -> cookies["SESSDATA"].orEmpty().isNotBlank()
+    }
+
+    fun collectCookies(): Map<String, String> {
+        val manager = CookieManager.getInstance()
+        manager.flush()
+        val urls = platform.cookieHosts.flatMap { host -> listOf("https://$host", "https://www.$host") }
+        return buildMap {
+            urls.forEach { url ->
+                manager.getCookie(url)?.let { putAll(parseCookieString(it)) }
+            }
+        }
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("${platform.displayName} · ${stringResource(R.string.login)}") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
+                    }
+                },
+                actions = {
+                    TextButton(
+                        onClick = {
+                            val cookies = collectCookies()
+                            if (requiredCookiesPresent(cookies)) {
+                                PlatformManager.saveSession(platform, cookies)
+                                Toast.makeText(context, "登录成功", Toast.LENGTH_SHORT).show()
+                                onSuccess()
+                            } else {
+                                status = context.getString(R.string.login_not_ready)
+                            }
+                        }
+                    ) {
+                        Text(stringResource(R.string.login_done))
+                    }
+                },
+            )
+        },
+        contentWindowInsets = WindowInsets.safeDrawing,
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            if (status.isNotBlank()) {
+                Text(
+                    text = status,
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            AndroidView(
+                modifier = Modifier.fillMaxSize(),
+                factory = { ctx ->
+                    WebView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        webViewClient = object : WebViewClient() {
+                            override fun onPageFinished(view: WebView?, url: String?) {
+                                // 页面每次加载完都尝试检查一次，用户完成登录后即可点"完成"。
+                                val cookies = collectCookies()
+                                if (requiredCookiesPresent(cookies)) {
+                                    PlatformManager.saveSession(platform, cookies)
+                                    Toast.makeText(ctx, "登录成功", Toast.LENGTH_SHORT).show()
+                                    onSuccess()
+                                }
+                            }
+                        }
+                        settings.apply {
+                            javaScriptEnabled = true
+                            domStorageEnabled = true
+                            databaseEnabled = true
+                            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            userAgentString = settings.userAgentString.replace("; wv", "")
+                        }
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+                        webView = this
+                        loadUrl(loginUrl(platform))
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** 各平台官方移动端登录页。 */
+private fun loginUrl(platform: PlatformId): String = when (platform) {
+    PlatformId.NETEASE -> "https://music.163.com/m/login"
+    PlatformId.QQ -> "https://y.qq.com/m/login/index.html"
+    PlatformId.MIGU -> "https://music.migu.cn/v5/#/login"
+    PlatformId.BILIBILI -> "https://passport.bilibili.com/login"
+}

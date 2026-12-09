@@ -13,6 +13,7 @@ import coil3.request.crossfade
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
 import com.rcmiku.music.playback.PlayerController
+import com.rcmiku.music.platform.PlatformManager
 import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.UserAgentUtil
 import com.rcmiku.music.utils.dataStore
@@ -43,6 +44,8 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
         FileProvider.init(cacheDir.resolve("ncm"))
         SongListUtil.init(filesDir.resolve("playlist"))
         UserAgentProvider.init(UserAgentUtil.DEFAULT_USER_AGENT)
+        // 多平台账号层：恢复各平台会话，供搜索/播放/收藏统一调用。
+        PlatformManager.init(this)
         applicationScope.launch {
             UserAgentProvider.init(UserAgentUtil.DEFAULT_USER_AGENT)
             dataStore.data

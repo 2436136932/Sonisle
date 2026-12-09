@@ -11,6 +11,9 @@ sealed class Screen(val route: String) {
     data object AlbumSublist : Screen("albumSublist")
     data object Login : Screen("login")
     data object Search : Screen("search")
+    data object PlatformAccounts : Screen("platformAccounts")
+    data object Offline : Screen("offline")
+    data object MultiSearch : Screen("multiSearch")
 }
 
 @Serializable

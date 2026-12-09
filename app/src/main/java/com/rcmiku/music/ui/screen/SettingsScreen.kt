@@ -76,6 +76,7 @@ import com.rcmiku.music.ui.icons.GraphicEq
 import com.rcmiku.music.ui.icons.Login
 import com.rcmiku.music.ui.icons.Logout
 import com.rcmiku.music.ui.icons.PlayPause
+import com.rcmiku.music.ui.icons.Search
 import com.rcmiku.music.ui.icons.SkipNext
 import com.rcmiku.music.ui.icons.Update
 import com.rcmiku.music.ui.icons.UserRound
@@ -269,6 +270,22 @@ fun SettingsScreen(navController: NavHostController) {
     )
 
     val settingsItems = listOf(
+        SettingItemData(
+            title = stringResource(R.string.platform_accounts),
+            subtitle = stringResource(R.string.platform_accounts_hint),
+            imageVector = VipUser,
+            onClick = { navController.navigate(Screen.PlatformAccounts.route) }
+        ),
+        SettingItemData(
+            title = stringResource(R.string.offline_manager),
+            imageVector = AudioLines,
+            onClick = { navController.navigate(Screen.Offline.route) }
+        ),
+        SettingItemData(
+            title = stringResource(R.string.multi_platform_search),
+            imageVector = Search,
+            onClick = { navController.navigate(Screen.MultiSearch.route) }
+        ),
         SettingItemData(
             title = "2436136932",
             imageVector = UserRound,

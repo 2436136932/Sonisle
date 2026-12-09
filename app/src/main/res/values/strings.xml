@@ -113,4 +113,24 @@
     <string name="update_auto_check_summary">发现新版本时在应用内提示</string>
     <string name="update_new_version_found">发现新版本 %s</string>
     <string name="version_label">版本 %s</string>
+    <string name="platform_accounts">平台账号</string>
+    <string name="platform_accounts_hint">每个平台独立登录，登录后在对应平台内搜索、播放与收藏。退出某个平台不影响其他平台。</string>
+    <string name="login_done">完成</string>
+    <string name="login_not_ready">登录状态尚未生效，请完成登录后稍等片刻再点完成</string>
+    <string name="all_platforms">全部平台</string>
+    <string name="multi_platform_search">多平台搜索</string>
+    <string name="source_platform">音源</string>
+    <string name="quality_actual">实际音质</string>
+    <string name="trial_only">仅试听</string>
+    <string name="unavailable_copyright">版权受限</string>
+    <string name="unavailable_vip">需要会员</string>
+    <string name="unavailable_login">需要登录</string>
+    <string name="offline_download">下载到本地</string>
+    <string name="offline_downloaded">已下载</string>
+    <string name="offline_manager">离线音乐</string>
+    <string name="offline_empty">还没有下载的歌曲</string>
+    <string name="download_progress">正在下载 %1$d%%</string>
+    <string name="download_done">下载完成</string>
+    <string name="download_failed">下载失败</string>
+    <string name="play_offline">离线播放</string>
 </resources>

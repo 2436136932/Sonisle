@@ -1,0 +1,353 @@
+package com.rcmiku.ncmapi.platform.bilibili
+
+import com.rcmiku.ncmapi.platform.MusicPlatform
+import com.rcmiku.ncmapi.platform.PlatformAccountState
+import com.rcmiku.ncmapi.platform.PlatformCapabilities
+import com.rcmiku.ncmapi.platform.PlatformId
+import com.rcmiku.ncmapi.platform.PlatformLyric
+import com.rcmiku.ncmapi.platform.PlatformPlaylist
+import com.rcmiku.ncmapi.platform.PlatformSessionStore
+import com.rcmiku.ncmapi.platform.PlatformTrack
+import com.rcmiku.ncmapi.platform.PlaybackSource
+import com.rcmiku.ncmapi.platform.UnavailableReason
+import com.rcmiku.ncmapi.utils.json
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.okhttp.OkHttp
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.plugins.defaultRequest
+import io.ktor.client.request.get
+import io.ktor.client.request.header
+import io.ktor.client.request.parameter
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.isSuccess
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
+
+/**
+ * 哔哩哔哩适配器。
+ *
+ * B 站没有独立音乐库，这里按"视频 / 音轨"处理：
+ * 搜索视频，播放时取音频流。收藏夹作为歌单视图，写入收藏使用默认收藏夹。
+ * 需要登录才能拿到高音质音频地址。
+ */
+class BilibiliPlatform(
+    private val sessions: PlatformSessionStore,
+) : MusicPlatform {
+
+    override val id: PlatformId = PlatformId.BILIBILI
+
+    override val capabilities = PlatformCapabilities(
+        search = true,
+        searchPlaylist = false,
+        favorites = true,
+        writeFavorite = true,
+        userPlaylists = true,
+        lyrics = false,
+        qualitySelection = true,
+        charts = false,
+        comments = true,
+    )
+
+    private val client by lazy {
+        HttpClient(OkHttp) {
+            install(HttpTimeout) {
+                requestTimeoutMillis = 15_000
+                connectTimeoutMillis = 10_000
+                socketTimeoutMillis = 15_000
+            }
+            defaultRequest {
+                header(
+                    "User-Agent",
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                )
+                header("Referer", "https://www.bilibili.com/")
+            }
+        }
+    }
+
+    override fun isLoggedIn(): Boolean =
+        sessions.get(id)["SESSDATA"].orEmpty().isNotBlank()
+
+    fun saveSession(cookies: Map<String, String>) {
+        sessions.put(id, cookies)
+    }
+
+    override fun logout() {
+        sessions.clear(id)
+    }
+
+    private fun cookieHeader(): String =
+        sessions.get(id).entries.joinToString("; ") { "${it.key}=${it.value}" }
+
+    override suspend fun account(): Result<PlatformAccountState> = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) return@withContext Result.success(PlatformAccountState(id, false))
+        runCatching {
+            val body = requestJson("https://api.bilibili.com/x/web-interface/nav")
+            val data = body["data"]?.jsonObject
+            val isLogin = data?.get("isLogin")?.jsonPrimitive?.contentOrNull == "true"
+            PlatformAccountState(
+                platform = id,
+                loggedIn = isLogin,
+                nickname = data?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                avatarUrl = data?.get("face")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                userId = data?.get("mid")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                vipLabel = if (data?.get("vipStatus")?.jsonPrimitive?.intOrNull == 1) "大会员" else "",
+                errorMessage = if (isLogin) "" else "B 站登录状态已失效",
+            )
+        }
+    }
+
+    override suspend fun searchTracks(
+        keyword: String,
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = requestJson(
+                "https://api.bilibili.com/x/web-interface/search/type",
+                mapOf(
+                    "search_type" to "video",
+                    "keyword" to keyword,
+                    "page" to (offset / limit + 1).toString(),
+                    "page_size" to limit.toString(),
+                ),
+            )
+            val list = body["data"]?.jsonObject?.get("result")?.jsonArray.orEmpty()
+            list.mapNotNull { element ->
+                val item = element as? JsonObject ?: return@mapNotNull null
+                val bvid = item["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                PlatformTrack(
+                    platform = id,
+                    platformId = bvid,
+                    // B 站标题带 <em> 高亮标签，去掉再展示。
+                    name = item["title"]?.jsonPrimitive?.contentOrNull
+                        .orEmpty()
+                        .replace(Regex("<[^>]+>"), ""),
+                    artists = item["author"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    coverUrl = item["pic"]?.jsonPrimitive?.contentOrNull
+                        .orEmpty()
+                        .let { if (it.startsWith("//")) "https:$it" else it },
+                    durationMs = parseDuration(item["duration"]?.jsonPrimitive?.contentOrNull),
+                    extra = buildMap {
+                        item["aid"]?.jsonPrimitive?.contentOrNull?.let { put("aid", it) }
+                    },
+                )
+            }
+        }
+    }
+
+    override suspend fun searchPlaylists(
+        keyword: String,
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformPlaylist>> =
+        Result.failure(UnsupportedOperationException("B 站没有音乐歌单搜索，请在账号收藏夹中查看"))
+
+    override suspend fun resolvePlayback(
+        track: PlatformTrack,
+        preferredQuality: String,
+    ): Result<PlaybackSource> = withContext(Dispatchers.IO) {
+        runCatching {
+            val bvid = track.platformId
+            val view = requestJson(
+                "https://api.bilibili.com/x/web-interface/view",
+                mapOf("bvid" to bvid),
+            )
+            val cid = view["data"]?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
+            val aid = view["data"]?.jsonObject?.get("aid")?.jsonPrimitive?.longOrNull
+            if (cid == null || aid == null) {
+                return@runCatching PlaybackSource.Unavailable(
+                    reason = UnavailableReason.NOT_FOUND,
+                    message = "无法获取该视频信息",
+                    platform = id,
+                )
+            }
+            // qn=30280 为 192K，需要登录；未登录只能拿到较低码率。
+            val body = requestJson(
+                "https://api.bilibili.com/x/player/playurl",
+                mapOf(
+                    "bvid" to bvid,
+                    "cid" to cid.toString(),
+                    "avid" to aid.toString(),
+                    "qn" to if (preferredQuality == "lossless" || preferredQuality == "hires") "30280" else "64",
+                    "fnval" to "16",
+                    "fourk" to "1",
+                ),
+            )
+            val durl = body["data"]?.jsonObject?.get("durl")?.jsonArray
+            val audio = body["data"]?.jsonObject?.get("dash")?.jsonObject
+                ?.get("audio")?.jsonArray
+                ?.maxByOrNull {
+                    it.jsonObject["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L
+                }
+            val url = audio?.jsonObject?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                ?: durl?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            if (url.isNullOrBlank()) {
+                return@runCatching PlaybackSource.Unavailable(
+                    reason = UnavailableReason.COPYRIGHT,
+                    message = "B 站未返回音频地址，可能需要登录或该视频无音轨",
+                    platform = id,
+                )
+            }
+            PlaybackSource.Full(
+                url = url,
+                qualityLabel = "B 站音轨",
+                servedBy = id,
+            )
+        }
+    }
+
+    override suspend fun lyrics(track: PlatformTrack): Result<PlatformLyric> =
+        Result.failure(UnsupportedOperationException("B 站视频没有音乐歌词"))
+
+    override suspend fun favoriteTracks(
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) {
+            return@withContext Result.failure(IllegalStateException("请先登录哔哩哔哩"))
+        }
+        runCatching {
+            val mid = account().getOrNull()?.userId.orEmpty()
+            val folders = requestJson(
+                "https://api.bilibili.com/x/v3/fav/folder/created/list-all",
+                mapOf("up_mid" to mid),
+            )
+            val defaultFolder = folders["data"]?.jsonObject?.get("list")?.jsonArray
+                ?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
+                ?: return@runCatching emptyList()
+            playlistTracks(defaultFolder.toString(), offset, limit).getOrThrow()
+        }
+    }
+
+    override suspend fun setFavorite(track: PlatformTrack, liked: Boolean): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            if (!isLoggedIn()) {
+                return@withContext Result.failure(IllegalStateException("请先登录哔哩哔哩"))
+            }
+            // 写入收藏需要 csrf（bili_jct），缺失时如实报告。
+            val csrf = sessions.get(id)["bili_jct"].orEmpty()
+            if (csrf.isBlank()) {
+                return@withContext Result.failure(
+                    IllegalStateException("B 站登录信息缺少 csrf，请重新登录后再收藏")
+                )
+            }
+            val aid = track.extra["aid"] ?: track.platformId
+            runCatching {
+                val response = client.get(
+                    if (liked) "https://api.bilibili.com/x/v3/fav/resource/deal"
+                    else "https://api.bilibili.com/x/v3/fav/resource/deal"
+                ) {
+                    parameter("rid", aid)
+                    parameter("type", "2")
+                    parameter("add_media_ids", if (liked) "" else "")
+                    parameter("del_media_ids", "")
+                    parameter("csrf", csrf)
+                    header("Cookie", cookieHeader())
+                }
+                check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+                Unit
+            }
+        }
+
+    override suspend fun userPlaylists(
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformPlaylist>> = withContext(Dispatchers.IO) {
+        if (!isLoggedIn()) {
+            return@withContext Result.failure(IllegalStateException("请先登录哔哩哔哩"))
+        }
+        runCatching {
+            val mid = account().getOrNull()?.userId.orEmpty()
+            val body = requestJson(
+                "https://api.bilibili.com/x/v3/fav/folder/created/list-all",
+                mapOf("up_mid" to mid),
+            )
+            body["data"]?.jsonObject?.get("list")?.jsonArray.orEmpty()
+                .mapNotNull { element ->
+                    val item = element as? JsonObject ?: return@mapNotNull null
+                    val fid = item["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    PlatformPlaylist(
+                        platform = id,
+                        platformId = fid,
+                        name = item["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        trackCount = item["media_count"]?.jsonPrimitive?.intOrNull ?: 0,
+                        isOwnedByUser = true,
+                    )
+                }
+                .drop(offset)
+                .take(limit)
+        }
+    }
+
+    override suspend fun playlistTracks(
+        playlistId: String,
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = requestJson(
+                "https://api.bilibili.com/x/v3/fav/resource/list",
+                mapOf(
+                    "media_id" to playlistId,
+                    "pn" to (offset / limit + 1).toString(),
+                    "ps" to limit.toString(),
+                    "platform" to "web",
+                ),
+            )
+            body["data"]?.jsonObject?.get("medias")?.jsonArray.orEmpty()
+                .mapNotNull { element ->
+                    val item = element as? JsonObject ?: return@mapNotNull null
+                    val bvid = item["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    PlatformTrack(
+                        platform = id,
+                        platformId = bvid,
+                        name = item["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        artists = item["upper"]?.jsonObject
+                            ?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        coverUrl = item["cover"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        durationMs = (item["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000,
+                        extra = buildMap {
+                            item["id"]?.jsonPrimitive?.contentOrNull?.let { put("aid", it) }
+                        },
+                    )
+                }
+        }
+    }
+
+    private suspend fun requestJson(
+        url: String,
+        params: Map<String, String> = emptyMap(),
+    ): JsonObject {
+        val response = client.get(url) {
+            params.forEach { (key, value) -> parameter(key, value) }
+            val cookie = cookieHeader()
+            if (cookie.isNotBlank()) header("Cookie", cookie)
+        }
+        val text = response.bodyAsText()
+        check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+        return json.parseToJsonElement(text).jsonObject
+    }
+
+    /** B 站搜索返回 "mm:ss" 或 "h:mm:ss"。 */
+    private fun parseDuration(raw: String?): Long {
+        val text = raw?.trim().orEmpty()
+        if (text.isEmpty()) return 0
+        val parts = text.split(":").mapNotNull { it.toLongOrNull() }
+        return when (parts.size) {
+            3 -> (parts[0] * 3600 + parts[1] * 60 + parts[2]) * 1000
+            2 -> (parts[0] * 60 + parts[1]) * 1000
+            1 -> parts[0] * 1000
+            else -> 0
+        }
+    }
+}

@@ -149,6 +149,12 @@ class PlaybackService : MediaSessionService() {
                         .setAllowCrossProtocolRedirects(true)
                 ) { dataSpec ->
                     runBlocking {
+                        val scheme = dataSpec.uri.scheme.orEmpty()
+                        // 平台直链（QQ/咪咕/B站）与本地离线文件已经是完整地址，
+                        // 不能再走网易云的"歌曲 ID -> 播放地址"解析，否则会被当成无效 ID。
+                        if (scheme == "http" || scheme == "https" || scheme == "file" || scheme == "content") {
+                            return@runBlocking dataSpec
+                        }
                         dataSpec.withUri(
                             updateMediaItemUri(
                                 dataSpec.uri.path.orEmpty(),
@@ -167,7 +173,14 @@ class PlaybackService : MediaSessionService() {
                     .setCache(AudioCache.get(this@PlaybackService))
                     .setUpstreamDataSourceFactory(resolvingDataSourceFactory)
                     .setCacheKeyFactory { dataSpec ->
-                        "${dataSpec.key ?: dataSpec.uri}#${audioQuality.value}#unblock-v2"
+                        // 平台直链与本地文件按真实地址做缓存键；
+                        // 网易云按歌曲 ID + 音质，换音质时不会复用旧档位缓存。
+                        val scheme = dataSpec.uri.scheme.orEmpty()
+                        if (scheme == "http" || scheme == "https" || scheme == "file" || scheme == "content") {
+                            dataSpec.uri.toString()
+                        } else {
+                            "${dataSpec.key ?: dataSpec.uri}#${audioQuality.value}#unblock-v2"
+                        }
                     }
                     .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
                 setMediaSourceFactory(DefaultMediaSourceFactory(cacheDataSourceFactory))
