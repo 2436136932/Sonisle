@@ -36,7 +36,12 @@ object UpdateApi {
     }
 
     @Serializable
-    private data class ReleaseAsset(val name: String, val state: String)
+    private data class ReleaseAsset(
+        val name: String,
+        val state: String,
+        @SerialName("browser_download_url") val downloadUrl: String = "",
+        val size: Long = 0,
+    )
 
     @Serializable
     private data class Release(
@@ -65,15 +70,19 @@ object UpdateApi {
         val current = requireNotNull(ReleaseVersion.parse(currentVersionName))
         if (latest <= current) return null
 
-        check(release.assets.any { it.state == "uploaded" && it.name.endsWith(".apk", ignoreCase = true) }) {
-            "Release has no published APK"
+        val apk = release.assets.firstOrNull {
+            it.state == "uploaded" && it.name.endsWith(".apk", ignoreCase = true)
         }
-        // Use a fixed origin and a validated tag, not a URL supplied by the response.
+        check(apk != null) { "Release has no published APK" }
+
+        // 下载地址固定拼在本项目发布路径上，不直接采用响应里的任意 URL。
         return UpdateInfo(
             currentVersionName = currentVersionName,
             latestVersionName = latest.toString(),
             releaseNotes = release.body.orEmpty().trim().take(6_000),
             releasePageUrl = "$PROJECT_PAGE/releases/tag/${release.tagName}",
+            apkUrl = "$PROJECT_PAGE/releases/download/${release.tagName}/${apk.name}",
+            apkSizeBytes = apk.size,
         )
     }
 }
@@ -103,4 +112,14 @@ data class UpdateInfo(
     val latestVersionName: String,
     val releaseNotes: String,
     val releasePageUrl: String,
-)
+    /** 应用内直接下载这个地址，不需要跳浏览器。 */
+    val apkUrl: String = "",
+    val apkSizeBytes: Long = 0,
+) {
+    val formattedSize: String?
+        get() = when {
+            apkSizeBytes <= 0L -> null
+            apkSizeBytes >= 1024L * 1024L -> "%.1f MB".format(apkSizeBytes / 1024.0 / 1024.0)
+            else -> "%d KB".format(apkSizeBytes / 1024L)
+        }
+}

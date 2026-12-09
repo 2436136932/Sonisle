@@ -43,6 +43,37 @@ class UpdateApiTest {
         UpdateApi.parseAvailableUpdate("3.0.1", release("v3.1.0", prerelease = true))
     }
 
+    @Test
+    fun buildsInAppDownloadUrlFromTagAndAssetName() {
+        // 应用内直接下载：地址必须由固定项目路径 + 标签 + 资产名拼出，
+        // 不能采用响应里给的任意 URL。
+        val info = UpdateApi.parseAvailableUpdate("3.0.1", release("v3.1.0"))!!
+        assertEquals(
+            "https://github.com/2436136932/Sonisle/releases/download/v3.1.0/Sonisle.apk",
+            info.apkUrl,
+        )
+        assertEquals(5_000_000L, info.apkSizeBytes)
+        assertEquals("4.8 MB", info.formattedSize)
+    }
+
+    @Test
+    fun ignoresNonApkAssetWhenPickingDownload() {
+        val payload = """
+            {
+                "tag_name": "v3.1.0",
+                "body": "",
+                "draft": false,
+                "prerelease": false,
+                "assets": [
+                    { "name": "notes.txt", "state": "uploaded", "size": 10 },
+                    { "name": "Sonisle-3.1.0.apk", "state": "uploaded", "size": 3458038 }
+                ]
+            }
+        """.trimIndent()
+        val info = UpdateApi.parseAvailableUpdate("3.0.1", payload)!!
+        assertTrue(info.apkUrl.endsWith("Sonisle-3.1.0.apk"))
+    }
+
     private fun release(tag: String, state: String = "uploaded", prerelease: Boolean = false) = """
         {
             "tag_name": "$tag",
@@ -50,7 +81,7 @@ class UpdateApiTest {
             "html_url": "https://example.invalid/elsewhere",
             "draft": false,
             "prerelease": $prerelease,
-            "assets": [{ "name": "Sonisle.apk", "state": "$state" }]
+            "assets": [{ "name": "Sonisle.apk", "state": "$state", "size": 5000000 }]
         }
     """.trimIndent()
 }

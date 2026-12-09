@@ -41,6 +41,8 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.rcmiku.music.BuildConfig
+import android.widget.Toast
+import com.rcmiku.music.R
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.constants.BottomNavigationHeight
 import com.rcmiku.music.constants.MiniPlayerHeight
@@ -52,6 +54,8 @@ import com.rcmiku.music.ui.components.UpdateAvailableDialog
 import com.rcmiku.music.ui.navigation.NavGraph
 import com.rcmiku.music.update.UpdateInfo
 import com.rcmiku.music.update.UpdateApi
+import com.rcmiku.music.update.ApkDownloadState
+import com.rcmiku.music.update.UpdateInstaller
 import com.rcmiku.music.update.hasSeenUpdate
 import com.rcmiku.music.update.markUpdateSeen
 import com.rcmiku.music.update.openUpdatePage
@@ -113,6 +117,7 @@ fun MainScreen() {
     val context = LocalContext.current
     val updateScope = rememberCoroutineScope()
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
+    var downloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
     LaunchedEffect(context) {
         if (!context.shouldCheckForUpdate()) return@LaunchedEffect
         val info = UpdateApi.checkForUpdate(BuildConfig.VERSION_NAME).getOrNull()
@@ -128,10 +133,40 @@ fun MainScreen() {
         }
         UpdateAvailableDialog(
             info = info,
+            downloadState = downloadState,
             onDismiss = { dismissUpdate() },
             onDownload = {
-                dismissUpdate()
-                context.openUpdatePage(info)
+                // 应用内直接下载，不跳浏览器。
+                downloadState = ApkDownloadState.Downloading(0, info.apkSizeBytes)
+                updateScope.launch {
+                    val started = UpdateInstaller.startDownload(context, info)
+                    if (started.isFailure) {
+                        downloadState = ApkDownloadState.Failed(
+                            started.exceptionOrNull()?.message ?: "无法开始下载"
+                        )
+                        return@launch
+                    }
+                    val result = UpdateInstaller.awaitDownload(
+                        context = context,
+                        downloadId = started.getOrThrow(),
+                        expectedBytes = info.apkSizeBytes,
+                        onProgress = { downloadState = it },
+                    )
+                    downloadState = result
+                    context.markUpdateSeen(info.latestVersionName)
+                }
+            },
+            onInstall = {
+                val ready = downloadState as? ApkDownloadState.Ready ?: return@UpdateAvailableDialog
+                val result = UpdateInstaller.install(context, ready.file)
+                if (result.isFailure) {
+                    Toast.makeText(
+                        context,
+                        result.exceptionOrNull()?.message
+                            ?: context.getString(R.string.update_install_permission),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             },
         )
     }

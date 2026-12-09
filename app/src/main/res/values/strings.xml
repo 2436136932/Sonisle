@@ -107,6 +107,12 @@
     <string name="update_release_notes">更新内容</string>
     <string name="update_download">前往下载</string>
     <string name="update_no_browser">找不到可打开下载页面的浏览器</string>
+    <string name="update_downloading">正在下载 %1$d%%</string>
+    <string name="update_downloading_unknown">正在下载…</string>
+    <string name="update_downloading_short">下载中…</string>
+    <string name="update_download_ready">安装包已下载完成，点击「安装」继续</string>
+    <string name="update_install">安装</string>
+    <string name="update_install_permission">请在系统设置中允许 Sonisle 安装应用，然后返回再点一次「安装」</string>
     <string name="update_later">稍后</string>
     <string name="update_failed">检查更新失败，请稍后再试</string>
     <string name="update_auto_check">启动时检查更新</string>

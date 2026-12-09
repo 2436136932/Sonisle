@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  更新 APK 通过 FileProvider 共享给系统安装器。
+  只暴露 updates 子目录，不开放整个应用文件目录。
+  这里的路径必须与 UpdateInstaller.updateDir 一致。
+-->
+<paths>
+    <external-files-path name="updates" path="updates/" />
+</paths>

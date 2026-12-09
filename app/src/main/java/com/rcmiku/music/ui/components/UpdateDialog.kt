@@ -4,11 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -18,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.rcmiku.music.R
+import com.rcmiku.music.update.ApkDownloadState
 import com.rcmiku.music.update.UpdateInfo
 
 /** Shown when the update check finds a newer release than the one installed. */
@@ -26,9 +29,13 @@ fun UpdateAvailableDialog(
     info: UpdateInfo,
     onDismiss: () -> Unit,
     onDownload: () -> Unit,
+    /** 应用内下载状态；Idle 表示还没开始下载。 */
+    downloadState: ApkDownloadState = ApkDownloadState.Idle,
+    onInstall: (() -> Unit)? = null,
 ) {
+    val downloading = downloadState is ApkDownloadState.Downloading
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!downloading) onDismiss() },
         title = { Text(stringResource(R.string.update_available)) },
         text = {
             Column(
@@ -56,6 +63,46 @@ fun UpdateAvailableDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
                 }
+
+                // 应用内下载进度：有百分比就显示确定进度，没有就显示不确定进度。
+                when (downloadState) {
+                    is ApkDownloadState.Downloading -> {
+                        val percent = downloadState.percent
+                        if (percent != null) {
+                            LinearProgressIndicator(
+                                progress = { percent / 100f },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            Text(
+                                text = stringResource(R.string.update_downloading, percent),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        } else {
+                            LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            Text(
+                                text = stringResource(R.string.update_downloading_unknown),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+
+                    is ApkDownloadState.Ready -> Text(
+                        text = stringResource(R.string.update_download_ready),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+
+                    is ApkDownloadState.Failed -> Text(
+                        text = downloadState.message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+
+                    ApkDownloadState.Idle -> Unit
+                }
+
                 if (info.releaseNotes.isNotBlank()) {
                     Text(
                         text = stringResource(R.string.update_release_notes),
@@ -69,12 +116,24 @@ fun UpdateAvailableDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDownload) {
-                Text(stringResource(R.string.update_download))
+            when {
+                downloadState is ApkDownloadState.Ready && onInstall != null -> {
+                    TextButton(onClick = onInstall) {
+                        Text(stringResource(R.string.update_install))
+                    }
+                }
+
+                downloading -> TextButton(onClick = {}, enabled = false) {
+                    Text(stringResource(R.string.update_downloading_short))
+                }
+
+                else -> TextButton(onClick = onDownload) {
+                    Text(stringResource(R.string.update_download))
+                }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, enabled = !downloading) {
                 Text(stringResource(R.string.update_later))
             }
         },

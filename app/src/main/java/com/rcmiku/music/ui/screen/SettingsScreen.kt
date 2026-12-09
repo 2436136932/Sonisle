@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.media3.common.util.UnstableApi
 import com.rcmiku.music.BuildConfig
+import android.widget.Toast
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.SettingItemCorner
 import com.rcmiku.music.constants.SettingItemHeight
@@ -83,6 +84,8 @@ import com.rcmiku.music.ui.icons.UserRound
 import com.rcmiku.music.ui.icons.VipUser
 import com.rcmiku.music.update.UpdateInfo
 import com.rcmiku.music.update.UpdateApi
+import com.rcmiku.music.update.ApkDownloadState
+import com.rcmiku.music.update.UpdateInstaller
 import com.rcmiku.music.update.markUpdateSeen
 import com.rcmiku.music.update.openUpdatePage
 import com.rcmiku.music.ui.navigation.Screen
@@ -128,6 +131,7 @@ fun SettingsScreen(navController: NavHostController) {
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateResultMessage by remember { mutableStateOf<String?>(null) }
     var updateDialogInfo by remember { mutableStateOf<UpdateInfo?>(null) }
+    var updateDownloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
     val updateSubtitle = if (checkingUpdate) {
         stringResource(R.string.update_checking)
     } else {
@@ -461,14 +465,44 @@ fun SettingsScreen(navController: NavHostController) {
     updateDialogInfo?.let { info ->
         UpdateAvailableDialog(
             info = info,
+            downloadState = updateDownloadState,
             onDismiss = {
                 coroutineScope.launch { context.markUpdateSeen(info.latestVersionName) }
                 updateDialogInfo = null
+                updateDownloadState = ApkDownloadState.Idle
             },
             onDownload = {
-                coroutineScope.launch { context.markUpdateSeen(info.latestVersionName) }
-                context.openUpdatePage(info)
-                updateDialogInfo = null
+                // 应用内直接下载并安装，不跳浏览器。
+                updateDownloadState = ApkDownloadState.Downloading(0, info.apkSizeBytes)
+                coroutineScope.launch {
+                    val started = UpdateInstaller.startDownload(context, info)
+                    if (started.isFailure) {
+                        updateDownloadState = ApkDownloadState.Failed(
+                            started.exceptionOrNull()?.message ?: "无法开始下载"
+                        )
+                        return@launch
+                    }
+                    updateDownloadState = UpdateInstaller.awaitDownload(
+                        context = context,
+                        downloadId = started.getOrThrow(),
+                        expectedBytes = info.apkSizeBytes,
+                        onProgress = { updateDownloadState = it },
+                    )
+                    context.markUpdateSeen(info.latestVersionName)
+                }
+            },
+            onInstall = {
+                val ready = updateDownloadState as? ApkDownloadState.Ready
+                    ?: return@UpdateAvailableDialog
+                val result = UpdateInstaller.install(context, ready.file)
+                if (result.isFailure) {
+                    Toast.makeText(
+                        context,
+                        result.exceptionOrNull()?.message
+                            ?: context.getString(R.string.update_install_permission),
+                        Toast.LENGTH_LONG,
+                    ).show()
+                }
             },
         )
     }
