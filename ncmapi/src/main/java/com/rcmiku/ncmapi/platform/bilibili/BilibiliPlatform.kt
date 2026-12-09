@@ -324,6 +324,44 @@ class BilibiliPlatform(
         }
     }
 
+    /**
+     * B 站没有音乐榜单，用「音乐区热门视频」代替。
+     *
+     * 取分区 rid=3（音乐）的热门列表，按播放量排序。
+     */
+    override suspend fun hotTracks(
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = requestJson(
+                "https://api.bilibili.com/x/web-interface/ranking/v2",
+                mapOf("rid" to "3", "type" to "all"),
+            )
+            body["data"]?.jsonObject?.get("list")?.jsonArray.orEmpty()
+                .drop(offset)
+                .take(limit)
+                .mapNotNull { element ->
+                    val item = element as? JsonObject ?: return@mapNotNull null
+                    val bvid = item["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    PlatformTrack(
+                        platform = id,
+                        platformId = bvid,
+                        name = item["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        artists = item["owner"]?.jsonObject
+                            ?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                        coverUrl = item["pic"]?.jsonPrimitive?.contentOrNull
+                            .orEmpty()
+                            .let { if (it.startsWith("//")) "https:$it" else it },
+                        durationMs = (item["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000,
+                        extra = buildMap {
+                            item["aid"]?.jsonPrimitive?.contentOrNull?.let { put("aid", it) }
+                        },
+                    )
+                }
+        }
+    }
+
     private suspend fun requestJson(
         url: String,
         params: Map<String, String> = emptyMap(),

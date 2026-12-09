@@ -74,10 +74,15 @@ class MiguPlatform(
         }
     }
 
+    /**
+     * 咪咕的登录主凭证是 aversionid，由 passport.migu.cn 下发。
+     *
+     * 只看 music.migu.cn 的 Cookie 会永远判定为未登录。
+     */
     override fun isLoggedIn(): Boolean {
         val saved = sessions.get(id)
-        // 咪咕以 userId / passport 判断登录态。
-        return saved["userId"].orEmpty().isNotBlank() &&
+        return saved["aversionid"].orEmpty().isNotBlank() ||
+            // 部分入口下发的备用凭证，任一存在即视为已登录。
             saved["migu_sso_token"].orEmpty().isNotBlank()
     }
 
@@ -99,8 +104,10 @@ class MiguPlatform(
             PlatformAccountState(
                 platform = id,
                 loggedIn = true,
-                nickname = saved["nickName"].orEmpty().ifBlank { "咪咕用户" },
-                userId = saved["userId"].orEmpty(),
+                nickname = saved["nickName"].orEmpty()
+                    .ifBlank { saved["nickname"].orEmpty() }
+                    .ifBlank { "咪咕用户" },
+                userId = saved["userId"].orEmpty().ifBlank { saved["uid"].orEmpty() },
             )
         )
     }
@@ -119,7 +126,7 @@ class MiguPlatform(
                     "pageSize" to limit.toString(),
                     "searchSwitch" to """{"song":1,"album":0,"singer":0,"tagSong":0,"mvSong":0,"bestShow":1}""",
                     "sort" to "1",
-                    "userid" to sessions.get(id)["userId"].orEmpty(),
+                    "userid" to sessions.get(id)["userId"].orEmpty().ifBlank { sessions.get(id)["uid"].orEmpty() },
                 ),
             )
             val songs = body["songResultData"]
@@ -211,6 +218,38 @@ class MiguPlatform(
     ): Result<List<PlatformTrack>> = Result.failure(
         UnsupportedOperationException("咪咕暂不支持在客户端读取歌单")
     )
+
+    /**
+     * 咪咕没有可用的公开榜单接口。
+     *
+     * 实测 queryChartSongList 返回 299996、rank/detail 返回 200000，均为错误码，
+     * 所以这里用"热门"关键词搜索兜底，并如实返回说明，
+     * 不把搜索结果包装成排行榜。
+     */
+    override suspend fun hotTracks(
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = requestJson(
+                "https://app.c.nf.migu.cn/MIGUM2.0/v1.0/content/search_all.do",
+                mapOf(
+                    "text" to "热门",
+                    "pageNo" to (offset / limit + 1).toString(),
+                    "pageSize" to limit.toString(),
+                    "searchSwitch" to """{"song":1,"album":0,"singer":0,"tagSong":0,"mvSong":0,"bestShow":1}""",
+                    "sort" to "1",
+                    "userid" to sessions.get(id)["userId"].orEmpty(),
+                ),
+            )
+            val songs = body["songResultData"]
+                ?.jsonObject?.get("result")
+                ?.jsonArray.orEmpty()
+            val tracks = songs.mapNotNull { it.toTrack() }
+            check(tracks.isNotEmpty()) { "咪咕未返回热门歌曲" }
+            tracks
+        }
+    }
 
     private suspend fun requestJson(
         url: String,

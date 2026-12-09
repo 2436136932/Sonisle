@@ -188,4 +188,22 @@ object PlatformManager {
     ): Result<List<PlatformTrack>> =
         platform(platformId)?.playlistTracks(playlistId, offset, limit)
             ?: Result.failure(IllegalStateException("未找到该平台的实现"))
+
+    /** 某平台的热门 / 榜单。 */
+    suspend fun hotTracks(
+        platformId: PlatformId,
+        offset: Int = 0,
+        limit: Int = 50,
+    ): Result<List<PlatformTrack>> =
+        platform(platformId)?.hotTracks(offset, limit)
+            ?: Result.failure(IllegalStateException("未找到该平台的实现"))
+
+    /** 某平台当前账号的收藏 / 我喜欢。 */
+    suspend fun favorites(
+        platformId: PlatformId,
+        offset: Int = 0,
+        limit: Int = 50,
+    ): Result<List<PlatformTrack>> =
+        platform(platformId)?.favoriteTracks(offset, limit)
+            ?: Result.failure(IllegalStateException("未找到该平台的实现"))
 }

@@ -50,6 +50,15 @@ interface MusicPlatform {
         offset: Int,
         limit: Int,
     ): Result<List<PlatformTrack>>
+
+    /**
+     * 平台热门歌曲 / 榜单。
+     *
+     * 各平台榜单接口差异大，做不到的返回失败并说明原因，
+     * 界面据此隐藏或提示，不假装有数据。
+     */
+    suspend fun hotTracks(offset: Int, limit: Int): Result<List<PlatformTrack>> =
+        Result.failure(UnsupportedOperationException("该平台暂不支持热门榜单"))
 }
 
 /** 统一后的歌单模型。 */

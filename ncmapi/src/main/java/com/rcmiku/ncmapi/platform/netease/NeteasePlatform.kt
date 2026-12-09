@@ -242,6 +242,20 @@ class NeteasePlatform(
         }
     }
 
+    /**
+     * 网易云热门：取「飙升榜」歌单。
+     *
+     * 榜单 ID 19723756 是网易云固定的飙升榜，取它的曲目作为热门。
+     */
+    override suspend fun hotTracks(
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
+        PlaylistApi.playlistDetail(19723756L, limit.coerceAtLeast(1)).map { response ->
+            response.playlist.getAllTracks().drop(offset).take(limit).map { it.toPlatformTrack() }
+        }
+    }
+
     private fun Song.toPlatformTrack() = PlatformTrack(
         platform = this@NeteasePlatform.id,
         platformId = this.id.toString(),

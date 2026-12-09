@@ -79,12 +79,26 @@ class QqMusicPlatform(
         }
     }
 
-    /** QQ 音乐的登录凭证主要在 uin 与 qm_keyst 两个 Cookie 里。 */
+    /**
+     * QQ 音乐的登录态由 uin + 票据组成。
+     *
+     * 票据在不同登录入口下的 Cookie 名不一样（qm_keyst / qqmusic_key），
+     * 只认其中一个会把已登录账号判成未登录。
+     */
     override fun isLoggedIn(): Boolean {
         val saved = sessions.get(id)
-        return saved["uin"].orEmpty().let { it.isNotBlank() && it != "0" } &&
-            saved["qm_keyst"].orEmpty().isNotBlank()
+        val uin = saved["uin"].orEmpty().ifBlank { saved["wxuin"].orEmpty() }
+        val key = saved["qm_keyst"].orEmpty()
+            .ifBlank { saved["qqmusic_key"].orEmpty() }
+            .ifBlank { saved["qqmusic_key_1"].orEmpty() }
+        return uin.isNotBlank() && uin != "0" && key.isNotBlank()
     }
+
+    /** 用于取播放地址的播放票据；缺失时只能拿到普通音质或直接失败。 */
+    @Suppress("unused")
+    private fun playbackKey(): String =
+        sessions.get(id)["qqmusic_key"].orEmpty()
+            .ifBlank { sessions.get(id)["qm_keyst"].orEmpty() }
 
     fun saveSession(cookies: Map<String, String>) {
         sessions.put(id, cookies)
@@ -101,9 +115,11 @@ class QqMusicPlatform(
         if (!isLoggedIn()) return@withContext Result.success(PlatformAccountState(id, false))
         runCatching {
             val saved = sessions.get(id)
-            val uin = saved["uin"].orEmpty()
-            val nickname = saved["qq_nickname"].orEmpty()
+            val uin = saved["uin"].orEmpty().ifBlank { saved["wxuin"].orEmpty() }
             // 昵称未必在 Cookie 里，取不到就显示 QQ 号，不编造。
+            val nickname = saved["qq_nickname"].orEmpty()
+                .ifBlank { saved["nick"].orEmpty() }
+                .ifBlank { saved["euin"].orEmpty() }
             PlatformAccountState(
                 platform = id,
                 loggedIn = true,
@@ -157,11 +173,13 @@ class QqMusicPlatform(
             val mid = track.platformId
             val mediaMid = track.extra["mediaMid"] ?: mid
             val prefix = qualityPrefix(preferredQuality)
+            val uin = sessions.get(id)["uin"].orEmpty().ifBlank { sessions.get(id)["wxuin"].orEmpty() }
+            // 票据通过 requestJson 里的 Cookie 头传递，这里只需 uin 参与签名。
             val body = requestJson(
                 "https://u.y.qq.com/cgi-bin/musicu.fcg",
                 mapOf(
                     "format" to "json",
-                    "data" to """{"req":{"module":"vkey.GetVkeyServer","method":"CgiGetVkey","param":{"guid":"10000","songmid":["$mid"],"songtype":[0],"uin":"0","loginflag":1,"platform":"20","filename":["$prefix$mediaMid$mid.mp3"]}}}""",
+                    "data" to """{"req":{"module":"vkey.GetVkeyServer","method":"CgiGetVkey","param":{"guid":"10000","songmid":["$mid"],"songtype":[0],"uin":"${uin.ifBlank { "0" }}","loginflag":1,"platform":"20","filename":["$prefix$mediaMid$mid.mp3"]}}}""",
                 ),
             )
             val data = body.path("req", "data")?.jsonObject
@@ -284,6 +302,48 @@ class QqMusicPlatform(
             )
             val cd = body.path("cdlist")?.jsonArray?.firstOrNull()?.jsonObject
             cd?.get("songlist")?.toTracks().orEmpty().drop(offset).take(limit)
+        }
+    }
+
+    /**
+     * QQ 音乐热歌榜。
+     *
+     * 注意字段结构：榜单返回的是 data.data.song，条目里用 songId + singerName +
+     * albumMid，而不是搜索接口那套 mid/singer/album。写成搜索的结构会静默拿到空列表。
+     */
+    override suspend fun hotTracks(
+        offset: Int,
+        limit: Int,
+    ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
+        runCatching {
+            val body = requestJson(
+                "https://u.y.qq.com/cgi-bin/musicu.fcg",
+                mapOf(
+                    "format" to "json",
+                    "data" to """{"comm":{"ct":24,"cv":0},"req_1":{"module":"musicToplist.ToplistInfoServer","method":"GetDetail","param":{"topId":62,"offset":$offset,"num":$limit,"period":""}}}""",
+                ),
+            )
+            val songs = body.path("req_1", "data", "data", "song")?.jsonArray.orEmpty()
+            songs.mapNotNull { element ->
+                val item = element as? JsonObject ?: return@mapNotNull null
+                val songId = item["songId"]?.jsonPrimitive?.contentOrNull
+                    ?: return@mapNotNull null
+                val albumMid = item["albumMid"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                PlatformTrack(
+                    platform = id,
+                    platformId = songId,
+                    name = item["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    artists = item["singerName"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    coverUrl = item["cover"]?.jsonPrimitive?.contentOrNull
+                        ?: if (albumMid.isNotBlank()) {
+                            "https://y.gtimg.cn/music/photo_new/T002R300x300M000${albumMid}_1.jpg"
+                        } else {
+                            ""
+                        },
+                    // 榜单条目里没有 mid，用 songId 作 mediaMid 兜底，音质可能受限。
+                    extra = buildMap { put("mediaMid", songId) },
+                )
+            }
         }
     }
 

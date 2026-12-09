@@ -220,11 +220,28 @@ private fun PlatformLoginWebView(
     var webView: WebView? = null
     var status by remember { mutableStateOf("") }
 
+    /**
+     * 判断登录是否真正成功。
+     *
+     * 依据是平台实际下发的主凭证，而不是"页面加载完了"：
+     * - 网易云：MUSIC_U
+     * - QQ 音乐：uin 必须有，票据可能叫 qm_keyst 或 qqmusic_key（不同入口写法不同）
+     * - 咪咕：aversionid（passport.migu.cn 下发的主凭证）
+     * - B 站：SESSDATA
+     */
     fun requiredCookiesPresent(cookies: Map<String, String>): Boolean = when (platform) {
-        PlatformId.NETEASE -> cookies.containsKey(CookieKeys.MUSIC_U)
-        PlatformId.QQ -> cookies["uin"].orEmpty().isNotBlank() && cookies["qm_keyst"].orEmpty().isNotBlank()
-        PlatformId.MIGU -> cookies["userId"].orEmpty().isNotBlank() &&
-            cookies["migu_sso_token"].orEmpty().isNotBlank()
+        PlatformId.NETEASE -> cookies[CookieKeys.MUSIC_U].orEmpty().isNotBlank()
+
+        PlatformId.QQ -> {
+            val uin = cookies["uin"].orEmpty().ifBlank { cookies["wxuin"].orEmpty() }
+            val key = cookies["qm_keyst"].orEmpty()
+                .ifBlank { cookies["qqmusic_key"].orEmpty() }
+                .ifBlank { cookies["qqmusic_key_1"].orEmpty() }
+            uin.isNotBlank() && key.isNotBlank()
+        }
+
+        PlatformId.MIGU -> cookies["aversionid"].orEmpty().isNotBlank()
+
         PlatformId.BILIBILI -> cookies["SESSDATA"].orEmpty().isNotBlank()
     }
 
@@ -257,7 +274,11 @@ private fun PlatformLoginWebView(
                                 Toast.makeText(context, "登录成功", Toast.LENGTH_SHORT).show()
                                 onSuccess()
                             } else {
-                                status = context.getString(R.string.login_not_ready)
+                                // 把实际抓到的 Cookie 名显示出来，避免只能靠猜判断失败原因。
+                                val names = cookies.keys.sorted().joinToString(", ")
+                                status = context.getString(R.string.login_not_ready) +
+                                    "\n已获取 Cookie：" +
+                                    (names.ifBlank { "（无）" })
                             }
                         }
                     ) {
@@ -314,10 +335,10 @@ private fun PlatformLoginWebView(
     }
 }
 
-/** 各平台官方移动端登录页。 */
+/** 各平台官方登录页。地址需与平台当前实际路由一致，404 会导致根本打不开。 */
 private fun loginUrl(platform: PlatformId): String = when (platform) {
     PlatformId.NETEASE -> "https://music.163.com/m/login"
-    PlatformId.QQ -> "https://y.qq.com/m/login/index.html"
-    PlatformId.MIGU -> "https://music.migu.cn/v5/#/login"
+    PlatformId.QQ -> "https://y.qq.com/n/ryqq/login"
+    PlatformId.MIGU -> "https://passport.migu.cn/login"
     PlatformId.BILIBILI -> "https://passport.bilibili.com/login"
 }

@@ -290,6 +290,12 @@ fun SettingsScreen(navController: NavHostController) {
 
     val settingsItems = listOf(
         SettingItemData(
+            title = stringResource(R.string.platform_browse),
+            subtitle = stringResource(R.string.platform_browse_hint),
+            imageVector = Search,
+            onClick = { navController.navigate(Screen.PlatformBrowse.route) }
+        ),
+        SettingItemData(
             title = stringResource(R.string.offline_manager),
             imageVector = AudioLines,
             onClick = { navController.navigate(Screen.Offline.route) }
