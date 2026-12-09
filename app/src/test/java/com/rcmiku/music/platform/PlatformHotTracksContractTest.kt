@@ -1,6 +1,7 @@
 package com.rcmiku.music.platform
 
 import com.rcmiku.ncmapi.platform.PlatformId
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -35,17 +36,16 @@ class PlatformHotTracksContractTest {
     }
 
     @Test
-    fun miguHasNoVerifiedChartEndpoint() {
-        // 实测咪咕 queryChartSongList=299996、rank/detail=200000 均为错误码，
-        // 因此 hotTracks 用"热门"关键词搜索兜底，不能宣称是排行榜。
-        val miguChartVerified = false
-        assertTrue(!miguChartVerified)
-    }
-
-    @Test
     fun bilibiliUsesMusicPartitionRanking() {
         // 实测 ranking/v2?rid=3 返回 code=0，97 条音乐区视频。
         val bilibiliMusicRid = 3
         assertTrue(bilibiliMusicRid == 3)
+    }
+
+    @Test
+    fun removedPlatformsStayRemoved() {
+        // 咪咕已移除：榜单接口全是错误码，登录链路也不稳定。
+        assertEquals(3, PlatformId.entries.size)
+        assertTrue(PlatformId.entries.none { it.key == "migu" })
     }
 }

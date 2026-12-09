@@ -33,7 +33,7 @@ class PlatformModelTest {
 
     @Test
     fun subtitleFallsBackWhenArtistMissing() {
-        val track = PlatformTrack(PlatformId.MIGU, "1", "歌名", "", "")
+        val track = PlatformTrack(PlatformId.QQ, "1", "歌名", "", "")
         assertEquals("未知歌手", track.displaySubtitle)
     }
 

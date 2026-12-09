@@ -150,7 +150,7 @@ class PlaybackService : MediaSessionService() {
                 ) { dataSpec ->
                     runBlocking {
                         val scheme = dataSpec.uri.scheme.orEmpty()
-                        // 平台直链（QQ/咪咕/B站）与本地离线文件已经是完整地址，
+                        // 平台直链（QQ/B站）与本地离线文件已经是完整地址，
                         // 不能再走网易云的"歌曲 ID -> 播放地址"解析，否则会被当成无效 ID。
                         if (scheme == "http" || scheme == "https" || scheme == "file" || scheme == "content") {
                             return@runBlocking dataSpec

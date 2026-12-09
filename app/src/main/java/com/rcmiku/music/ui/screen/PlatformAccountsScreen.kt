@@ -226,7 +226,6 @@ private fun PlatformLoginWebView(
      * 依据是平台实际下发的主凭证，而不是"页面加载完了"：
      * - 网易云：MUSIC_U
      * - QQ 音乐：uin 必须有，票据可能叫 qm_keyst 或 qqmusic_key（不同入口写法不同）
-     * - 咪咕：aversionid（passport.migu.cn 下发的主凭证）
      * - B 站：SESSDATA
      */
     fun requiredCookiesPresent(cookies: Map<String, String>): Boolean = when (platform) {
@@ -239,8 +238,6 @@ private fun PlatformLoginWebView(
                 .ifBlank { cookies["qqmusic_key_1"].orEmpty() }
             uin.isNotBlank() && key.isNotBlank()
         }
-
-        PlatformId.MIGU -> cookies["aversionid"].orEmpty().isNotBlank()
 
         PlatformId.BILIBILI -> cookies["SESSDATA"].orEmpty().isNotBlank()
     }
@@ -339,6 +336,5 @@ private fun PlatformLoginWebView(
 private fun loginUrl(platform: PlatformId): String = when (platform) {
     PlatformId.NETEASE -> "https://music.163.com/m/login"
     PlatformId.QQ -> "https://y.qq.com/n/ryqq/login"
-    PlatformId.MIGU -> "https://passport.migu.cn/login"
     PlatformId.BILIBILI -> "https://passport.bilibili.com/login"
 }

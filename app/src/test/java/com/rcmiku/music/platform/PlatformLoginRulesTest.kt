@@ -23,8 +23,6 @@ class PlatformLoginRulesTest {
                 .ifBlank { cookies["qqmusic_key_1"].orEmpty() }
             uin.isNotBlank() && key.isNotBlank()
         }
-        PlatformId.MIGU -> cookies["aversionid"].orEmpty().isNotBlank() ||
-            cookies["migu_sso_token"].orEmpty().isNotBlank()
         PlatformId.BILIBILI -> cookies["SESSDATA"].orEmpty().isNotBlank()
     }
 
@@ -46,16 +44,8 @@ class PlatformLoginRulesTest {
     }
 
     @Test
-    fun miguUsesAversionIdNotUserId() {
-        // 咪咕的主凭证是 aversionid；只给 userId 不算登录。
-        assertTrue(loggedIn(PlatformId.MIGU, mapOf("aversionid" to "xyz")))
-        assertTrue(!loggedIn(PlatformId.MIGU, mapOf("userId" to "123")))
-    }
-
-    @Test
-    fun miguCookieHostsIncludePassport() {
-        // 凭证由 passport.migu.cn 下发，不采集这个域就永远读不到。
-        assertTrue(PlatformId.MIGU.cookieHosts.any { it.contains("passport") })
+    fun qqCookieHostsIncludeQqDomain() {
+        // 凭证由 qq.com 域下发，不采集这个域就永远读不到。
         assertTrue(PlatformId.QQ.cookieHosts.any { it == "qq.com" })
     }
 
@@ -71,6 +61,7 @@ class PlatformLoginRulesTest {
         assertTrue(loggedIn(PlatformId.BILIBILI, mapOf("SESSDATA" to "x")))
         assertTrue(!loggedIn(PlatformId.BILIBILI, mapOf("bili_jct" to "x")))
         assertTrue(loggedIn(PlatformId.NETEASE, mapOf("MUSIC_U" to "x")))
-        assertEquals(4, PlatformId.entries.size)
+        // 咪咕已移除，当前只保留三个平台。
+        assertEquals(3, PlatformId.entries.size)
     }
 }

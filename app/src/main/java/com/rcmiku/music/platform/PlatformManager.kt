@@ -11,7 +11,6 @@ import com.rcmiku.ncmapi.platform.PlatformSessionStore
 import com.rcmiku.ncmapi.platform.PlatformTrack
 import com.rcmiku.ncmapi.platform.PlaybackSource
 import com.rcmiku.ncmapi.platform.bilibili.BilibiliPlatform
-import com.rcmiku.ncmapi.platform.migu.MiguPlatform
 import com.rcmiku.ncmapi.platform.netease.NeteasePlatform
 import com.rcmiku.ncmapi.platform.qq.QqMusicPlatform
 import kotlinx.coroutines.async
@@ -32,7 +31,6 @@ object PlatformManager {
     private lateinit var sessions: PlatformSessionStore
     private lateinit var netease: NeteasePlatform
     private lateinit var qq: QqMusicPlatform
-    private lateinit var migu: MiguPlatform
     private lateinit var bilibili: BilibiliPlatform
 
     private val initLock = Mutex()
@@ -43,7 +41,6 @@ object PlatformManager {
         sessions = DataStorePlatformSessionStore(context.applicationContext)
         netease = NeteasePlatform(sessions)
         qq = QqMusicPlatform(sessions)
-        migu = MiguPlatform(sessions)
         bilibili = BilibiliPlatform(sessions)
         // 恢复网易云会话（它使用全局 CookieProvider）。
         netease.restoreSession()
@@ -53,12 +50,11 @@ object PlatformManager {
     fun platform(id: PlatformId): MusicPlatform? = when (id) {
         PlatformId.NETEASE -> netease
         PlatformId.QQ -> qq
-        PlatformId.MIGU -> migu
         PlatformId.BILIBILI -> bilibili
     }
 
     fun all(): List<MusicPlatform> =
-        listOf(netease, qq, migu, bilibili).filter { ::netease.isInitialized }
+        listOf(netease, qq, bilibili).filter { ::netease.isInitialized }
 
     fun loggedIn(): List<MusicPlatform> = all().filter { it.isLoggedIn() }
 
@@ -67,7 +63,6 @@ object PlatformManager {
         when (platform) {
             PlatformId.NETEASE -> netease.saveSession(cookies)
             PlatformId.QQ -> qq.saveSession(cookies)
-            PlatformId.MIGU -> migu.saveSession(cookies)
             PlatformId.BILIBILI -> bilibili.saveSession(cookies)
         }
     }

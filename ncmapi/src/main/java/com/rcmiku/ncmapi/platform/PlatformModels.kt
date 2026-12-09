@@ -15,8 +15,6 @@ enum class PlatformId(
     NETEASE("netease", "网易云音乐", listOf("music.163.com", "y.music.163.com")),
     // QQ 音乐的登录态落在 qq.com 域下（uin / qm_keyst），y.qq.com 只放业务 Cookie。
     QQ("qq", "QQ 音乐", listOf("y.qq.com", "qq.com", "ptlogin2.qq.com")),
-    // 咪咕的登录凭证由 passport.migu.cn 下发，只读 music.migu.cn 会拿不到。
-    MIGU("migu", "咪咕音乐", listOf("music.migu.cn", "passport.migu.cn", "migu.cn")),
     BILIBILI("bilibili", "哔哩哔哩", listOf("bilibili.com", "passport.bilibili.com")),
     ;
 
@@ -50,7 +48,7 @@ data class PlatformCapabilities(
 /**
  * 统一后的歌曲模型。
  *
- * 各平台字段差异很大（QQ 用 songmid，B 站用 bvid，咪咕用 copyrightId），
+ * 各平台字段差异很大（QQ 用 songmid，B 站用 bvid），
  * 这里保留平台原始 ID 用于回查，同时提供展示与播放需要的公共字段。
  */
 data class PlatformTrack(
