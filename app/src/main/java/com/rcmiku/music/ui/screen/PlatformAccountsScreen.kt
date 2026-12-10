@@ -315,6 +315,29 @@ private fun PlatformLoginWebView(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                         )
                         webViewClient = object : WebViewClient() {
+                            /**
+                             * 拦截非 http(s) 跳转。
+                             *
+                             * QQ 登录页会尝试打开 wtloginmqq:// 拉起手机 QQ，
+                             * WebView 不认识这个 scheme，直接报 ERR_UNKNOWN_URL_SCHEME，
+                             * 页面就停在一个错误页上，用户没法继续。
+                             * 这里吞掉这类跳转，让用户留在网页登录界面。
+                             */
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView?,
+                                request: android.webkit.WebResourceRequest?,
+                            ): Boolean {
+                                val scheme = runCatching {
+                                    android.net.Uri.parse(request?.url?.toString().orEmpty())
+                                        .scheme?.lowercase()
+                                }.getOrNull()
+                                if (scheme != null && scheme != "http" && scheme != "https") {
+                                    status = "已阻止唤起 QQ 客户端，请用页面上的账号密码或扫码登录"
+                                    return true
+                                }
+                                return false
+                            }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 val cookies = collectCookies()
                                 if (requiredCookiesPresent(cookies)) {
@@ -353,16 +376,14 @@ private fun PlatformLoginWebView(
                             domStorageEnabled = true
                             databaseEnabled = true
                             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                            // QQ 登录会校验 UA，纯 WebView 标识可能被拒绝；
-                            // 去掉 "; wv" 让页面按普通浏览器处理。
-                            userAgentString = settings.userAgentString.replace("; wv", "")
+                            // QQ 的登录页在移动 UA 下会优先尝试拉起 QQ 客户端；
+                            // 用桌面 UA 让它走网页登录（账号密码 / 扫码）。
+                            userAgentString = DESKTOP_USER_AGENT
                             useWideViewPort = true
                             loadWithOverviewMode = true
                         }
                         CookieManager.getInstance().setAcceptCookie(true)
                         // OAuth 回调依赖 Cookie，跨域跳转时必须允许第三方 Cookie。
-                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-                        CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webView = this
                         loadUrl(loginUrl(platform))
@@ -372,6 +393,18 @@ private fun PlatformLoginWebView(
         }
     }
 }
+
+/**
+ * 登录用的桌面 UA。
+ *
+ * QQ 的登录页会依据 UA 决定走"拉起 QQ 客户端"还是"网页登录"。
+ * 移动 UA 下它会尝试 wtloginmqq:// 深度链接，WebView 不支持，
+ * 页面直接停在 ERR_UNKNOWN_URL_SCHEME 错误页。
+ * 用桌面 UA 可以稳定走网页登录，账号密码和扫码都可用。
+ */
+private const val DESKTOP_USER_AGENT =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 
 /**
  * 各平台官方登录页。
