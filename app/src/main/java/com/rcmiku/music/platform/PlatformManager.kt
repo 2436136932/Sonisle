@@ -156,10 +156,17 @@ object PlatformManager {
                 )
                 // 保留原始失败原因，同时标注实际来源，界面据此提示用户换了源。
                 // substitutedTrack 让歌词/收藏/播放上报都针对真正在播的平台。
+                // extra 里带上原曲名，B 站视频没有歌词时可以据此借歌词。
+                val enriched = candidate.track.copy(
+                    extra = candidate.track.extra + mapOf(
+                        "originalName" to track.name,
+                        "originalArtists" to track.artists,
+                    ),
+                )
                 return resolved.copy(
                     servedBy = candidate.platform,
                     substitutedFrom = track.platform,
-                    substitutedTrack = candidate.track,
+                    substitutedTrack = enriched,
                 )
             }
         }
@@ -260,6 +267,35 @@ object PlatformManager {
     suspend fun lyrics(track: PlatformTrack): Result<PlatformLyric> =
         platform(track.platform)?.lyrics(track)
             ?: Result.failure(IllegalStateException("未找到该平台的实现"))
+
+    /**
+     * 用歌名去网易云找同一首歌的歌词。
+     *
+     * B 站没有音乐歌词接口，视频字幕又大多没有，
+     * 这时按原曲名借一份歌词比让面板空着有用。
+     */
+    suspend fun borrowLyricFromNetease(name: String, artists: String): String? =
+        withContext(Dispatchers.IO) {
+            if (name.isBlank()) return@withContext null
+            val keyword = listOf(name, artists).filter { it.isNotBlank() }.joinToString(" ")
+            val hits = runCatching {
+                netease.searchTracks(keyword, 0, 5)
+            }.getOrNull()?.getOrNull().orEmpty()
+            for (hit in hits) {
+                val id = hit.platformId.toLongOrNull() ?: continue
+                val text = runCatching {
+                    com.rcmiku.ncmapi.api.player.PlayerApi.songLyric(id)
+                }.getOrNull()?.getOrNull()?.lrc?.lyric
+                if (!text.isNullOrBlank()) {
+                    com.rcmiku.ncmapi.utils.DebugLog.append(
+                        "lyric borrow hit: $name -> netease id=$id"
+                    )
+                    return@withContext text
+                }
+            }
+            com.rcmiku.ncmapi.utils.DebugLog.append("lyric borrow miss: $name")
+            null
+        }
 
     suspend fun setFavorite(track: PlatformTrack, liked: Boolean): Result<Unit> =
         platform(track.platform)?.setFavorite(track, liked)

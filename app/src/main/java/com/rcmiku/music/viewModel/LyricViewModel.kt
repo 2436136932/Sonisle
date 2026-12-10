@@ -59,6 +59,22 @@ class LyricViewModel @Inject constructor() : ViewModel() {
             DebugLog.append(
                 "lyric miss platform=${track.platform.key} id=${track.platformId} reason=$reason"
             )
+
+            // B 站视频大多没有字幕，用原曲名去网易云借一份歌词。
+            // 换源时把原曲名写进了 extra，这里取出来用。
+            val originalName = track.extra["originalName"].orEmpty()
+            if (originalName.isNotBlank()) {
+                val borrowed = PlatformManager.borrowLyricFromNetease(
+                    name = originalName,
+                    artists = track.extra["originalArtists"].orEmpty(),
+                )
+                if (!borrowed.isNullOrBlank()) {
+                    _lyric.value = LyricResponse(lrc = LyricContent(lyric = borrowed))
+                    _message.value = null
+                    return@launch
+                }
+            }
+
             _lyric.value = null
             _message.value = reason ?: "该曲目没有歌词"
         }

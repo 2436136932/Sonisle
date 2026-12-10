@@ -563,8 +563,21 @@ fun ExploreScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         showSubstituteSheet = false
+                                        // 手动选版本时也要带上原曲名，
+                                        // 否则 B 站视频没有字幕时就借不到歌词。
+                                        val origin = substituteOrigin
+                                        val enriched = if (origin != null) {
+                                            c.track.copy(
+                                                extra = c.track.extra + mapOf(
+                                                    "originalName" to origin.name,
+                                                    "originalArtists" to origin.artists,
+                                                ),
+                                            )
+                                        } else {
+                                            c.track
+                                        }
                                         // 带上平台，保证换版本后顶部提示仍然可见。
-                                        play(c.track, asSubstitute = c.platform)
+                                        play(enriched, asSubstitute = c.platform)
                                     }
                                     .padding(vertical = 8.dp)
                             ) {
