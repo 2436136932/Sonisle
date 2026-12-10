@@ -106,6 +106,12 @@ fun ExploreScreen(
         mutableStateOf<List<PlatformManager.SubstituteCandidate>>(emptyList())
     }
     var substituteSource by remember { mutableStateOf<PlatformId?>(null) }
+    // 触发换源的原始曲目。
+    //
+    // 用户换成另一个版本后，传入 play() 的曲目会变成那个候选本身（B 站视频标题），
+    // 用它当搜索基准几乎找不到任何东西，于是"换版本"按钮在第二次点击后就消失了。
+    // 必须始终以最初那条曲目为基准。
+    var substituteOrigin by remember { mutableStateOf<PlatformTrack?>(null) }
     var showSubstituteSheet by remember { mutableStateOf(false) }
     // 进入某个收藏夹后的曲目列表；为空表示停留在收藏夹列表。
     var folderTracks by remember { mutableStateOf<List<PlatformTrack>?>(null) }
@@ -186,13 +192,16 @@ fun ExploreScreen(
                     val effective = swapped ?: asSubstitute
                     if (effective != null) {
                         substituteSource = source.servedBy
-                        substituteCandidates = emptyList()
+                        // 用户主动选了候选（asSubstitute != null）时沿用原来的基准；
+                        // 自动换源说明是新点的歌，基准换成这条曲目。
+                        val origin = if (asSubstitute != null) (substituteOrigin ?: track) else track
+                        substituteOrigin = origin
                         scope.launch {
                             // 只列"当前正在提供音源的平台"内的其他版本。
                             // 换到 B 站后，其他平台的同名曲大多同样播不了，列出来没有意义。
                             val list = withContext(Dispatchers.IO) {
                                 PlatformManager.findSubstitutes(
-                                    track = track,
+                                    track = origin,
                                     onlyPlatform = source.servedBy,
                                 )
                             }
@@ -207,6 +216,7 @@ fun ExploreScreen(
                         }
                     } else {
                         substituteSource = null
+                        substituteOrigin = null
                         substituteCandidates = emptyList()
                     }
                     val controller = PlayerController.awaitController()

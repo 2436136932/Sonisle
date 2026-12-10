@@ -312,8 +312,76 @@ class BilibiliPlatform(
         return distinct.firstOrNull()
     }
 
+    /**
+     * B 站歌词来自视频的 CC 字幕。
+     *
+     * B 站没有音乐歌词接口，但音乐类视频的上传者常会加字幕。
+     * 字幕接口需要登录 Cookie，未登录时拿不到任何字幕。
+     */
     override suspend fun lyrics(track: PlatformTrack): Result<PlatformLyric> =
-        Result.failure(UnsupportedOperationException("B 站视频没有音乐歌词"))
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val bvid = track.platformId
+                val view = requestJson(
+                    "https://api.bilibili.com/x/web-interface/view",
+                    mapOf("bvid" to bvid),
+                )
+                val cid = view["data"]?.jsonObject?.get("cid")?.jsonPrimitive?.longOrNull
+                val aid = view["data"]?.jsonObject?.get("aid")?.jsonPrimitive?.longOrNull
+                if (cid == null || aid == null) {
+                    throw IllegalStateException("无法获取该视频信息")
+                }
+                val player = requestJson(
+                    "https://api.bilibili.com/x/player/v2",
+                    mapOf("aid" to aid.toString(), "cid" to cid.toString()),
+                )
+                val subtitles = player["data"]?.jsonObject
+                    ?.get("subtitle")?.jsonObject
+                    ?.get("subtitles")?.jsonArray
+                    .orEmpty()
+                if (subtitles.isEmpty()) {
+                    throw IllegalStateException(
+                        if (isLoggedIn()) "该视频没有字幕"
+                        else "B 站歌词来自视频字幕，需要登录后才能读取"
+                    )
+                }
+                // 优先中文，否则取第一条。
+                val chosen = subtitles.firstOrNull {
+                    it.jsonObject["lan"]?.jsonPrimitive?.contentOrNull
+                        ?.startsWith("zh") == true
+                } ?: subtitles.first()
+                val raw = chosen.jsonObject["subtitle_url"]
+                    ?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (raw.isBlank()) throw IllegalStateException("字幕地址为空")
+                val url = if (raw.startsWith("//")) "https:$raw" else raw
+                val body = client.get(url).bodyAsText()
+                val items = com.rcmiku.ncmapi.utils.json
+                    .parseToJsonElement(body)
+                    .jsonObject["body"]?.jsonArray
+                    .orEmpty()
+                if (items.isEmpty()) throw IllegalStateException("字幕内容为空")
+                // 转成 LRC，界面按时间轴逐行显示。
+                val lrc = buildString {
+                    items.forEach { line ->
+                        val obj = line.jsonObject
+                        val from = obj["from"]?.jsonPrimitive?.contentOrNull
+                            ?.toDoubleOrNull() ?: 0.0
+                        val content = obj["content"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                        if (content.isNotBlank()) {
+                            val min = (from / 60).toInt()
+                            val sec = from - min * 60
+                            append(
+                                "[%02d:%05.2f]%s\n".format(min, sec, content)
+                            )
+                        }
+                    }
+                }
+                com.rcmiku.ncmapi.utils.DebugLog.append(
+                    "bili.lyrics bvid=$bvid subtitles=${subtitles.size} lines=${items.size}"
+                )
+                PlatformLyric(platform = id, raw = lrc)
+            }
+        }
 
     /** B 站的收藏天然是多个收藏夹，按收藏夹分组展示。 */
     override val favoritesAreFolders: Boolean get() = true

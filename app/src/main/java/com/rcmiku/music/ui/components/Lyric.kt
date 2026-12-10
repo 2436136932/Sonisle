@@ -1,6 +1,7 @@
 package com.rcmiku.music.ui.components
 
 import androidx.activity.compose.BackHandler
+import com.rcmiku.music.platform.platformTrack
 import androidx.compose.animation.core.EaseInOutBack
 import androidx.compose.animation.core.EaseInOutCubic
 import androidx.compose.animation.core.RepeatMode
@@ -14,6 +15,7 @@ import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -83,11 +85,16 @@ fun Lyric(
     LaunchedEffect(currentMediaId) {
         currentIndex = 0
         coroutineScope.launch {
-            // 平台曲目的 mediaId 带前缀（qq:xxx / bilibili:BVxxx），
-            // 直接 toLong() 会抛 NumberFormatException 并崩溃。
-            // 只有网易云的纯数字 mediaId 才有歌词可取。
-            currentMediaId?.toLongOrNull()?.let {
-                lyricViewModel.fetchLyric(it)
+            // 优先按曲目所属平台取词：换源后 mediaId 属于别的平台，
+            // 只按数字 ID 查网易云会查不到（B 站歌词来自视频字幕）。
+            val platformTrack = playerState?.currentMediaItem?.platformTrack()
+            if (platformTrack != null) {
+                lyricViewModel.fetchLyricForTrack(platformTrack)
+            } else {
+                // 网易云普通曲目没有平台扩展信息，按数字 ID 取。
+                currentMediaId?.toLongOrNull()?.let {
+                    lyricViewModel.fetchLyric(it)
+                }
             }
         }
     }
@@ -225,6 +232,21 @@ fun Lyric(
                     item {
                         Spacer(Modifier.padding(vertical = 24.dp))
                     }
+                }
+            }
+
+            // 没有歌词时说明原因，避免用户只看到一片空白。
+            if (lrcLine == null) {
+                val hint by lyricViewModel.message.collectAsState()
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = hint ?: "暂无歌词",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
         }
