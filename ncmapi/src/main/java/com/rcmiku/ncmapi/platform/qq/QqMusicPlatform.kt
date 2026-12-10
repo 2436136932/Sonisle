@@ -223,6 +223,15 @@ class QqMusicPlatform(
             }
         }
 
+    /**
+     * QQ 音乐「我喜欢」。
+     *
+     * 用的是歌单详情接口 CgiGetDiss，dirid=201 是"我喜欢"的固定目录 ID，
+     * 此时 disstid 必须传 0。返回结构是 data.songlist。
+     *
+     * 之前用的是 fcg_get_profile_order_asset（用户资料页资产接口），
+     * 那根本不是收藏列表，所以永远返回空。
+     */
     override suspend fun favoriteTracks(
         offset: Int,
         limit: Int,
@@ -231,19 +240,58 @@ class QqMusicPlatform(
             return@withContext Result.failure(IllegalStateException("请先登录 QQ 音乐"))
         }
         runCatching {
-            val uin = sessions.get(id)["uin"].orEmpty()
+            val uin = sessions.get(id)["uin"].orEmpty().ifBlank {
+                sessions.get(id)["wxuin"].orEmpty()
+            }
+            // CgiGetDiss 需要加密后的 uin。登录响应里通常会带，
+            // 拿不到时按官方规则推导：3 个 NUL 前缀 + uin 的 base64。
+            val encryptUin = sessions.get(id)["encrypt_uin"].orEmpty()
+                .ifBlank { encryptUin(uin) }
             val body = requestJson(
-                "https://c.y.qq.com/fav/fcgi-bin/fcg_get_profile_order_asset.fcg",
+                "https://u.y.qq.com/cgi-bin/musicu.fcg",
                 mapOf(
-                    "ct" to "20",
-                    "cid" to "205360956",
-                    "userid" to uin,
-                    "reqtype" to "3",
-                    "sin" to offset.toString(),
-                    "ein" to (offset + limit).toString(),
+                    "format" to "json",
+                    "data" to """{"comm":{"ct":24,"cv":0},"req_1":{"module":"music.srfDissInfo.DissInfo","method":"CgiGetDiss","param":{"disstid":0,"dirid":201,"tag":true,"song_begin":$offset,"song_num":$limit,"userinfo":true,"orderlist":true,"uin":"$uin","encrypt_uin":"$encryptUin"}}}""",
                 ),
             )
-            body.path("data", "songlist")?.toTracks().orEmpty()
+            val data = body.path("req_1", "data", "data")?.jsonObject
+            // 接口层面的业务错误要暴露出来，否则用户只看到"空列表"，
+            // 无法区分"确实没收藏"和"接口被拒"。
+            val innerCode = data?.get("code")?.jsonPrimitive?.intOrNull
+            if (innerCode != null && innerCode != 0) {
+                val msg = data["msg"]?.jsonPrimitive?.contentOrNull.orEmpty()
+                throw IllegalStateException(
+                    "QQ 音乐收藏读取失败（$innerCode${if (msg.isBlank()) "" else " $msg"}）"
+                )
+            }
+            val songs = data?.get("songlist")?.jsonArray.orEmpty()
+            val tracks = songs.mapNotNull { element ->
+                val item = element as? JsonObject ?: return@mapNotNull null
+                val mid = item["mid"]?.jsonPrimitive?.contentOrNull
+                    ?: item["songmid"]?.jsonPrimitive?.contentOrNull
+                    ?: return@mapNotNull null
+                val singers = item["singer"]?.jsonArray
+                    ?.mapNotNull { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }
+                    .orEmpty()
+                    .joinToString("/")
+                    .ifBlank { item["singername"]?.jsonPrimitive?.contentOrNull.orEmpty() }
+                PlatformTrack(
+                    platform = id,
+                    platformId = mid,
+                    name = item["name"]?.jsonPrimitive?.contentOrNull
+                        ?: item["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    artists = singers,
+                    album = item["album"]?.jsonObject
+                        ?.get("name")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    durationMs = (item["interval"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000,
+                    extra = buildMap {
+                        item["file"]?.jsonObject?.get("media_mid")
+                            ?.jsonPrimitive?.contentOrNull?.let { put("mediaMid", it) }
+                    },
+                )
+            }
+            // 有登录态但列表为空，说明确实没有收藏，不是接口错。
+            tracks
         }
     }
 
@@ -345,6 +393,20 @@ class QqMusicPlatform(
                 )
             }
         }
+    }
+
+    /**
+     * 按 QQ 音乐的规则推导 encrypt_uin。
+     *
+     * 官方做法是把 uin 前补 3 个 NUL 字节再做 base64。
+     * 这是"取收藏夹"接口必需的参数，缺了会返回 param error。
+     */
+    private fun encryptUin(uin: String): String {
+        if (uin.isBlank()) return ""
+        val raw = ByteArray(3 + uin.length)
+        uin.toByteArray().copyInto(raw, 3)
+        // 用纯 Kotlin 实现，避免依赖 android.util.Base64（单元测试里不可用）。
+        return java.util.Base64.getEncoder().encodeToString(raw)
     }
 
     private suspend fun requestJson(
