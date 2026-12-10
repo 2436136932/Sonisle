@@ -135,11 +135,17 @@ object PlatformManager {
 
         if (!allowCrossPlatformFallback) return first
 
-        // 用歌名 + 歌手在其他已登录平台找同版本，要求时长接近才算同一首。
-        val alternatives = loggedIn().filter { it.id != track.platform }
+        // 用歌名 + 歌手在其他平台找同版本。
+        //
+        // B 站要特殊对待：它的搜索和播放都不需要登录，
+        // 所以即使没登录也参与换源——这是免费用户能听到歌的主要途径。
+        val alternatives = all().filter { platform ->
+            platform.id != track.platform &&
+                (platform.isLoggedIn() || platform.id == PlatformId.BILIBILI)
+        }
         if (alternatives.isEmpty()) {
             com.rcmiku.ncmapi.utils.DebugLog.append(
-                "fallback skipped: no other platform logged in (source=${track.platform.key})"
+                "fallback skipped: no other platform available (source=${track.platform.key})"
             )
             return first
         }
@@ -150,19 +156,22 @@ object PlatformManager {
                 10,
             ).getOrNull().orEmpty()
 
-            val match = candidates.firstOrNull { candidate ->
-                candidate.name.equals(track.name, ignoreCase = true) &&
-                    (
-                        track.durationMs == 0L ||
-                            kotlin.math.abs(candidate.durationMs - track.durationMs) < 5_000
-                        )
-            } ?: continue
+            // B 站返回的是视频标题（如「【4K Hi-Res】晴天-周杰伦」），
+            // 不可能与歌名完全相等，所以按包含关系匹配并打分。
+            val match = candidates
+                .mapNotNull { candidate ->
+                    val score = matchScore(track, candidate)
+                    if (score < 0) null else candidate to score
+                }
+                .maxByOrNull { it.second }
+                ?.first
+                ?: continue
 
             val resolved = alternative.resolvePlayback(match, preferredQuality).getOrNull()
             if (resolved is PlaybackSource.Full) {
                 com.rcmiku.ncmapi.utils.DebugLog.append(
                     "fallback hit: ${track.platform.key} -> ${alternative.id.key} " +
-                        "name=${track.name}"
+                        "name=${track.name} cand=${match.name}"
                 )
                 // 保留原始失败原因，同时标注实际来源，界面据此提示用户换了源。
                 return resolved.copy(
@@ -178,6 +187,43 @@ object PlatformManager {
         )
         return first
     }
+
+    /**
+     * 判断候选是否与目标歌曲是同一个版本，返回分数（-1 表示不匹配）。
+     *
+     * 各平台命名差异很大：网易云/QQ 是「歌名」，B 站是「视频标题」。
+     * 因此不能要求完全相等，改为：
+     * 1. 标题包含歌名（归一化后比较）
+     * 2. 时长相差 5 秒以内（任一方未知时放行）
+     * 3. 标题包含原唱者名则加分
+     * 4. 标题越长越可能是合集或教程，扣分
+     */
+    private fun matchScore(track: PlatformTrack, candidate: PlatformTrack): Int {
+        val targetName = normalizeForMatch(track.name)
+        val candName = normalizeForMatch(candidate.name)
+        if (targetName.isBlank() || candName.isBlank()) return -1
+
+        val exact = candName == targetName
+        if (!exact && !candName.contains(targetName)) return -1
+
+        val durationOk = track.durationMs == 0L ||
+            candidate.durationMs == 0L ||
+            kotlin.math.abs(candidate.durationMs - track.durationMs) < 5_000
+        if (!durationOk) return -1
+
+        var score = if (exact) 100 else 50
+        val artist = normalizeForMatch(track.artists)
+        if (artist.isNotBlank() && candName.contains(artist)) score += 30
+        // 合集/教程类标题通常很长，压低其优先级。
+        score -= (candName.length / 20).coerceAtMost(15)
+        return score
+    }
+
+    /** 去掉标点、括号内容与空白，只保留文字和数字，便于跨平台比较。 */
+    private fun normalizeForMatch(raw: String): String = raw
+        .replace(Regex("[《》【】\\[\\]（）()「」『』<>\"'—\\-|｜·,，.。!！?？:：;；/\\\\]"), "")
+        .replace(Regex("\\s+"), "")
+        .lowercase()
 
     suspend fun lyrics(track: PlatformTrack): Result<PlatformLyric> =
         platform(track.platform)?.lyrics(track)
