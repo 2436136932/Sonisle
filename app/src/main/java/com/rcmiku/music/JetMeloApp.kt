@@ -60,6 +60,8 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
 
     override fun onCreate() {
         super.onCreate()
+        // 日志必须先落盘，否则闪退时拿不到任何线索。
+        com.rcmiku.ncmapi.utils.DebugLog.init(filesDir)
         installCrashLogger()
         PlayerController.init(this)
         FileProvider.init(cacheDir.resolve("ncm"))

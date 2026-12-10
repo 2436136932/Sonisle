@@ -302,7 +302,7 @@ fun SettingsScreen(navController: NavHostController) {
         SettingItemData(
             // 平台接口出问题时，把诊断日志复制出来就能定位字段或鉴权问题。
             title = "复制诊断日志",
-            subtitle = "平台接口异常时用于排查",
+            subtitle = "闪退或播放失败后，复制这里的内容发给开发者",
             imageVector = Search,
             onClick = {
                 val log = com.rcmiku.ncmapi.utils.DebugLog.export()
@@ -314,7 +314,7 @@ fun SettingsScreen(navController: NavHostController) {
                 )
                 Toast.makeText(
                     context,
-                    if (log.isBlank()) "暂无日志，请先打开一次收藏页" else "日志已复制",
+                    if (log.isBlank()) "暂无日志，请先复现一次问题" else "日志已复制",
                     Toast.LENGTH_SHORT,
                 ).show()
             }

@@ -293,8 +293,15 @@ class PlaybackService : MediaSessionService() {
                     "media transition mediaId=${mediaItem?.mediaId} reason=$reason " +
                         "state=${player.playbackState} isPlaying=${player.isPlaying}"
                 )
-                resetScrobble(player)
-                if (player.isPlaying) startScrobbleTicker(player)
+                // 监听器里抛异常会直接终止进程，任何一步失败都不能拖垮播放。
+                runCatching {
+                    resetScrobble(player)
+                    if (player.isPlaying) startScrobbleTicker(player)
+                }.onFailure {
+                    DebugLog.append(
+                        "transition handler failed ${it.stackTraceToString().take(600)}"
+                    )
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -310,8 +317,12 @@ class PlaybackService : MediaSessionService() {
                     "playback state mediaId=${player.currentMediaItem?.mediaId} " +
                         "state=$playbackState isPlaying=${player.isPlaying}"
                 )
-                if (playbackState == Player.STATE_ENDED) {
-                    stopScrobbleTicker()
+                runCatching {
+                    if (playbackState == Player.STATE_ENDED) {
+                        stopScrobbleTicker()
+                    }
+                }.onFailure {
+                    DebugLog.append("state handler failed ${it.stackTraceToString().take(600)}")
                 }
             }
         })

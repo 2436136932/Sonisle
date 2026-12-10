@@ -26,21 +26,31 @@ fun PlatformTrack.toMediaItem(uri: String? = null): MediaItem {
         .setMediaId(if (platform == com.rcmiku.ncmapi.platform.PlatformId.NETEASE) platformId else stableKey)
         .setMediaMetadata(
             MediaMetadata.Builder()
-                .setTitle(name)
+                .setTitle(name.ifBlank { "未知歌曲" })
                 .setArtist(artists)
                 .setAlbumTitle(album.ifBlank { null })
-                .setArtworkUri(coverUrl.takeIf { it.isNotBlank() }?.toUri())
+                // 封面地址可能为空或格式不合法，解析失败时不能让它拖垮整次播放。
+                .setArtworkUri(
+                    coverUrl.takeIf { it.isNotBlank() }
+                        ?.let { runCatching { it.toUri() }.getOrNull() }
+                )
                 .setExtras(
                     Bundle().apply {
                         putString(EXTRA_PLATFORM_KEY, platform.key)
                         putString(EXTRA_PLATFORM_ID, platformId)
-                        putString(EXTRA_PLATFORM_TRACK, json.encodeToString(serializeTrack()))
+                        // 序列化失败时不该让播放整体失败，降级为不带曲目信息。
+                        putString(
+                            EXTRA_PLATFORM_TRACK,
+                            runCatching { json.encodeToString(serializeTrack()) }.getOrNull(),
+                        )
                         putLong(MediaSessionConstants.EXTRA_DURATION_MS, durationMs)
                     }
                 )
                 .build()
         )
-    if (!uri.isNullOrBlank()) builder.setUri(uri)
+    if (!uri.isNullOrBlank()) {
+        runCatching { builder.setUri(uri) }
+    }
     return builder.build()
 }
 
