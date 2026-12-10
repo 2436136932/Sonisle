@@ -137,6 +137,12 @@ object PlatformManager {
 
         // 用歌名 + 歌手在其他已登录平台找同版本，要求时长接近才算同一首。
         val alternatives = loggedIn().filter { it.id != track.platform }
+        if (alternatives.isEmpty()) {
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "fallback skipped: no other platform logged in (source=${track.platform.key})"
+            )
+            return first
+        }
         for (alternative in alternatives) {
             val candidates = alternative.searchTracks(
                 "${track.name} ${track.artists}",
@@ -153,9 +159,23 @@ object PlatformManager {
             } ?: continue
 
             val resolved = alternative.resolvePlayback(match, preferredQuality).getOrNull()
-            if (resolved is PlaybackSource.Full) return resolved
+            if (resolved is PlaybackSource.Full) {
+                com.rcmiku.ncmapi.utils.DebugLog.append(
+                    "fallback hit: ${track.platform.key} -> ${alternative.id.key} " +
+                        "name=${track.name}"
+                )
+                // 保留原始失败原因，同时标注实际来源，界面据此提示用户换了源。
+                return resolved.copy(
+                    servedBy = alternative.id,
+                    substitutedFrom = track.platform,
+                )
+            }
         }
 
+        com.rcmiku.ncmapi.utils.DebugLog.append(
+            "fallback miss: ${track.platform.key} name=${track.name} " +
+                "tried=${alternatives.joinToString(",") { it.id.key }}"
+        )
         return first
     }
 

@@ -197,8 +197,21 @@ class BilibiliPlatform(
                 ?.maxByOrNull {
                     it.jsonObject["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L
                 }
-            val url = audio?.jsonObject?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+            // 优先用 dash.audio 的 baseUrl；部分视频只有 durl（整段视频流）。
+            // backUrl 作为备用，主地址失效时可换。
+            val audioItem = body["data"]?.jsonObject?.get("dash")?.jsonObject
+                ?.get("audio")?.jsonArray
+                ?.maxByOrNull {
+                    it.jsonObject["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L
+                }
+            val url = audioItem?.jsonObject?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                ?: audioItem?.jsonObject?.get("base_url")?.jsonPrimitive?.contentOrNull
                 ?: durl?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "bili.play bvid=$bvid code=${body["code"]} " +
+                    "dash=${audioItem != null} durl=${durl?.size ?: 0} " +
+                    "urlHost=${url?.substringAfter("://")?.substringBefore("/").orEmpty()}"
+            )
             if (url.isNullOrBlank()) {
                 return@runCatching PlaybackSource.Unavailable(
                     reason = UnavailableReason.COPYRIGHT,

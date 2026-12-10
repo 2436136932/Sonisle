@@ -1,5 +1,6 @@
 package com.rcmiku.music.ui.screen
 
+import android.widget.Toast
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +43,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -85,6 +87,7 @@ fun ExploreScreen(
     val topListState by exploreScreenViewModel.topList.collectAsState()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     var selected by remember { mutableStateOf(PlatformId.NETEASE) }
     var feed by remember { mutableStateOf(ExploreFeed.HOT) }
@@ -150,6 +153,15 @@ fun ExploreScreen(
             when (source) {
                 // 能正常播放就直接播，不打断用户。
                 is PlaybackSource.Full -> {
+                    // 跨平台换源时提示一下，避免用户以为播的是原平台的版本。
+                    val swapped = source.substitutedFrom
+                    if (swapped != null && swapped != source.servedBy) {
+                        Toast.makeText(
+                            context,
+                            "已改用${source.servedBy.displayName}的音源",
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                    }
                     val controller = PlayerController.controller
                     val playable = source.url.startsWith("http") ||
                         source.url.startsWith("file") ||
@@ -167,12 +179,15 @@ fun ExploreScreen(
                         )
                     } else {
                         runCatching {
-                            controller.setMediaItem(track.toMediaItem(source.url))
+                            val item = track.toMediaItem(source.url)
+                            controller.setMediaItem(item)
                             controller.prepare()
                             controller.play()
                         }.onFailure {
                             com.rcmiku.ncmapi.utils.DebugLog.append(
-                                "play failed track=${track.stableKey} ${it.stackTraceToString().take(800)}"
+                                "play failed track=${track.stableKey} " +
+                                    "urlLen=${source.url.length} " +
+                                    it.stackTraceToString().take(1200)
                             )
                             pendingSource = track to PlaybackSource.Failed(
                                 message = "播放失败：${it.message ?: "未知错误"}",

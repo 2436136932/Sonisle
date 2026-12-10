@@ -90,6 +90,13 @@ sealed interface PlaybackSource {
         val format: String = "",
         /** 这个地址来自哪个平台；跨平台回退时与请求的平台可能不同。 */
         val servedBy: PlatformId,
+        /**
+         * 跨平台回退时，原本请求的平台。
+         *
+         * 非 null 表示这条音频是从别的平台找来的同版本，
+         * 界面要明确告诉用户，避免"以为听的是 A 平台，其实是 B 平台"。
+         */
+        val substitutedFrom: PlatformId? = null,
     ) : PlaybackSource
 
     /** 只有试听片段。 */
