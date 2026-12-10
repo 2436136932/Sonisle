@@ -38,5 +38,22 @@ object PlayerController {
                     )
                 }
     }
+
+    /**
+     * 等控制器连上再执行操作。
+     *
+     * MediaController 是异步连接的，初始化后立刻调用 play() 会因为
+     * controller 仍为 null 而被静默丢弃，表现为"音频已就绪但不播放"。
+     * 这里在未就绪时等待，最多等 [timeoutMs]。
+     */
+    suspend fun awaitController(timeoutMs: Long = 5_000): MediaController? {
+        controller?.let { return it }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (System.currentTimeMillis() < deadline) {
+            if (controller != null) return controller
+            kotlinx.coroutines.delay(50)
+        }
+        return controller
+    }
 }
 

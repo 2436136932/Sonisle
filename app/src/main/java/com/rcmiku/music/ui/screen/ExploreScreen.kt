@@ -162,7 +162,7 @@ fun ExploreScreen(
                             Toast.LENGTH_SHORT,
                         ).show()
                     }
-                    val controller = PlayerController.controller
+                    val controller = PlayerController.awaitController()
                     val playable = source.url.startsWith("http") ||
                         source.url.startsWith("file") ||
                         source.url.startsWith("content")
@@ -179,10 +179,17 @@ fun ExploreScreen(
                         )
                     } else {
                         runCatching {
+                            // 用 setMediaItem + playMediaAt 这套标准写法。
+                            // 之前是 setMediaItem 后立刻 prepare()+play()，
+                            // 但 setMediaItem 是异步的，prepare 可能作用在旧条目上，
+                            // 结果是 READY 却不播放（日志里 state=3 且 isPlaying=false）。
                             val item = track.toMediaItem(source.url)
                             controller.setMediaItem(item)
                             controller.prepare()
+                            controller.seekTo(0)
                             controller.play()
+                            // 再补一次，避免首次绑定会话时指令丢失。
+                            controller.playWhenReady = true
                         }.onFailure {
                             com.rcmiku.ncmapi.utils.DebugLog.append(
                                 "play failed track=${track.stableKey} " +

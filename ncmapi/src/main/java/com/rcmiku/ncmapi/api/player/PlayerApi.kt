@@ -94,8 +94,15 @@ object PlayerApi {
         tryMatchedSources("${UNBLOCK_BASE_URL.trimEnd('/')}/match", songId)
 
     private suspend fun tryMatchedSources(endpoint: String, songId: String): Result<SongUrlResponse> {
+        // 服务整体不可用时，逐个源重试只会让播放白等好几秒。
+        // 记住失败状态，短时间内直接跳过。
+        if (isUnblockServiceDown()) {
+            DebugLog.append("unblock skipped: service marked down song=$songId")
+            return Result.failure(Exception("Unblock service unavailable"))
+        }
         unblockSources.forEach { source ->
             requestMatchedUrl(endpoint, songId, source)?.let { data ->
+                markUnblockAlive()
                 return Result.success(
                     SongUrlResponse(
                         data = listOf(
@@ -109,7 +116,24 @@ object PlayerApi {
                 )
             }
         }
+        // 所有源都失败，标记服务不可用，冷却期内不再尝试。
+        markUnblockDown()
         return Result.failure(Exception("No full unlocked URL found"))
+    }
+
+    @Volatile
+    private var unblockDownUntil: Long = 0L
+
+    private fun isUnblockServiceDown(): Boolean =
+        System.currentTimeMillis() < unblockDownUntil
+
+    private fun markUnblockDown() {
+        // 冷却 10 分钟：服务恢复后还能自动重试，又不会每次都拖慢播放。
+        unblockDownUntil = System.currentTimeMillis() + 10 * 60 * 1000
+    }
+
+    private fun markUnblockAlive() {
+        unblockDownUntil = 0L
     }
 
     private suspend fun requestMatchedUrl(
