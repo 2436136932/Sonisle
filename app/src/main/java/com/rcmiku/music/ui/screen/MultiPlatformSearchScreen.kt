@@ -187,7 +187,11 @@ fun MultiPlatformSearchScreen(navController: NavController) {
                                 // 只有完整音频才直接开始播放；试听与不可用先让用户确认。
                                 if (source is PlaybackSource.Full) {
                                     PlayerController.controller?.let { controller ->
-                                        controller.setMediaItem(track.toMediaItem(source.url, source.mimeType))
+                                        // 换源后用实际提供音频的曲目，歌词才能对上。
+                                        val mediaTrack = source.substitutedTrack ?: track
+                                        controller.setMediaItem(
+                                            mediaTrack.toMediaItem(source.url, source.mimeType)
+                                        )
                                         controller.prepare()
                                         controller.play()
                                     }
@@ -214,7 +218,8 @@ fun MultiPlatformSearchScreen(navController: NavController) {
                     pendingSource = track to retried
                     if (retried is PlaybackSource.Full) {
                         PlayerController.controller?.let { controller ->
-                            controller.setMediaItem(track.toMediaItem(retried.url, retried.mimeType))
+                            val mediaTrack = retried.substitutedTrack ?: track
+                            controller.setMediaItem(mediaTrack.toMediaItem(retried.url, retried.mimeType))
                             controller.prepare()
                             controller.play()
                         }

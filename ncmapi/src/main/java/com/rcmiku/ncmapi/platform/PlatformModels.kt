@@ -103,6 +103,13 @@ sealed interface PlaybackSource {
          * B 站的 dash 地址没有文件扩展名，不声明类型时播放器会一直停在加载中。
          */
         val mimeType: String = "",
+        /**
+         * 跨平台换源时，实际提供音频的那个曲目。
+         *
+         * 必须带上：歌词、收藏、播放上报都应针对真正在播的平台。
+         * 之前只带地址，导致换了源之后歌词仍然按原平台去查，查不到。
+         */
+        val substitutedTrack: PlatformTrack? = null,
     ) : PlaybackSource
 
     /** 只有试听片段。 */

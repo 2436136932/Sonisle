@@ -151,8 +151,13 @@ fun ExploreScreen(
 
     LaunchedEffect(selected, feed) { load() }
 
-    /** 解析播放地址并开始播放。 */
-    fun play(track: PlatformTrack) {
+    /**
+     * 解析播放地址并开始播放。
+     *
+     * @param asSubstitute 用户主动选择了某个平台的替代版本时传入该平台，
+     *   这样顶部"当前播放来自 X"的提示不会消失。
+     */
+    fun play(track: PlatformTrack, asSubstitute: PlatformId? = null) {
         // 立即给反馈，避免用户以为没点上。
         Toast.makeText(context, "正在获取播放地址…", Toast.LENGTH_SHORT).show()
         com.rcmiku.ncmapi.utils.DebugLog.append(
@@ -177,19 +182,29 @@ fun ExploreScreen(
                 is PlaybackSource.Full -> {
                     // 跨平台换源：记录下来源与全部候选，用户可以换成别的版本。
                     val swapped = source.substitutedFrom
-                    if (swapped != null && swapped != source.servedBy) {
+                    // 自动换源，或用户手动选了某个平台的替代版本。
+                    val effective = swapped ?: asSubstitute
+                    if (effective != null) {
                         substituteSource = source.servedBy
+                        substituteCandidates = emptyList()
                         scope.launch {
+                            // 只列"当前正在提供音源的平台"内的其他版本。
+                            // 换到 B 站后，其他平台的同名曲大多同样播不了，列出来没有意义。
                             val list = withContext(Dispatchers.IO) {
-                                PlatformManager.findSubstitutes(track)
+                                PlatformManager.findSubstitutes(
+                                    track = track,
+                                    onlyPlatform = source.servedBy,
+                                )
                             }
                             substituteCandidates = list
                         }
-                        Toast.makeText(
-                            context,
-                            "已改用${source.servedBy.displayName}的音源",
-                            Toast.LENGTH_SHORT,
-                        ).show()
+                        if (swapped != null && swapped != source.servedBy) {
+                            Toast.makeText(
+                                context,
+                                "已改用${source.servedBy.displayName}的音源",
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
                     } else {
                         substituteSource = null
                         substituteCandidates = emptyList()
@@ -215,7 +230,11 @@ fun ExploreScreen(
                             // 之前是 setMediaItem 后立刻 prepare()+play()，
                             // 但 setMediaItem 是异步的，prepare 可能作用在旧条目上，
                             // 结果是 READY 却不播放（日志里 state=3 且 isPlaying=false）。
-                            val item = track.toMediaItem(source.url, source.mimeType)
+                            // 用实际提供音频的曲目构造 MediaItem。
+                            // 换源后若仍用原曲目，mediaId 会是 qq:xxx，
+                            // 歌词面板只认纯数字 ID，就会跳过取词。
+                            val mediaTrack = source.substitutedTrack ?: track
+                            val item = mediaTrack.toMediaItem(source.url, source.mimeType)
                             controller.setMediaItem(item)
                             controller.prepare()
                             controller.seekTo(0)
@@ -517,11 +536,12 @@ fun ExploreScreen(
         )
     }
 
-    // 版本选择：默认已自动播放最接近的，这里给用户换的权利。
+    // 版本选择：默认已自动播放最接近的，这里给用户在同一平台内换的权利。
     if (showSubstituteSheet) {
+        val sourceName = substituteSource?.displayName.orEmpty()
         AlertDialog(
             onDismissRequest = { showSubstituteSheet = false },
-            title = { Text("选择其他版本") },
+            title = { Text(if (sourceName.isBlank()) "选择其他版本" else "${sourceName}的其他版本") },
             text = {
                 if (substituteCandidates.isEmpty()) {
                     Text("暂时没有找到其他版本")
@@ -533,7 +553,8 @@ fun ExploreScreen(
                                     .fillMaxWidth()
                                     .clickable {
                                         showSubstituteSheet = false
-                                        play(c.track)
+                                        // 带上平台，保证换版本后顶部提示仍然可见。
+                                        play(c.track, asSubstitute = c.platform)
                                     }
                                     .padding(vertical = 8.dp)
                             ) {

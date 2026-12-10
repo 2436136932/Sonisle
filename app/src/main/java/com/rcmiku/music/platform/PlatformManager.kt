@@ -155,9 +155,11 @@ object PlatformManager {
                         "name=${track.name} cand=${candidate.track.name} score=${candidate.score}"
                 )
                 // 保留原始失败原因，同时标注实际来源，界面据此提示用户换了源。
+                // substitutedTrack 让歌词/收藏/播放上报都针对真正在播的平台。
                 return resolved.copy(
                     servedBy = candidate.platform,
                     substitutedFrom = track.platform,
+                    substitutedTrack = candidate.track,
                 )
             }
         }
@@ -183,13 +185,18 @@ object PlatformManager {
      * 要等用户真正选择或需要自动播放时才做。
      *
      * B 站即使未登录也参与：它的搜索与播放都不需要账号。
+     *
+     * @param onlyPlatform 只在该平台内查找。换源到某个平台后，
+     *   用户想换的通常是**同一平台**的其他版本（其他平台的同名曲多半同样播不了）。
      */
     suspend fun findSubstitutes(
         track: PlatformTrack,
+        onlyPlatform: PlatformId? = null,
         limit: Int = 8,
     ): List<SubstituteCandidate> = withContext(Dispatchers.IO) {
         val alternatives = all().filter { platform ->
             platform.id != track.platform &&
+                (onlyPlatform == null || platform.id == onlyPlatform) &&
                 (platform.isLoggedIn() || platform.id == PlatformId.BILIBILI)
         }
         val found = mutableListOf<SubstituteCandidate>()
