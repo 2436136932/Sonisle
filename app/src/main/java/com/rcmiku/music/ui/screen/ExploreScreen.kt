@@ -1,11 +1,15 @@
 package com.rcmiku.music.ui.screen
 
-import androidx.compose.animation.AnimatedContentScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -14,80 +18,290 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyHorizontalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
 import com.rcmiku.music.R
+import com.rcmiku.music.platform.PlatformManager
+import com.rcmiku.music.platform.toMediaItem
+import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.ui.components.NavigationTitle
+import com.rcmiku.music.ui.components.PlaybackSourceDialog
 import com.rcmiku.music.ui.components.TopBar
 import com.rcmiku.music.ui.components.TopListButton
 import com.rcmiku.music.ui.components.TopListHeight
 import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.viewModel.ExploreScreenViewModel
+import com.rcmiku.ncmapi.platform.PlatformId
+import com.rcmiku.ncmapi.platform.PlatformTrack
+import com.rcmiku.ncmapi.platform.PlaybackSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalSharedTransitionApi::class)
+/** 发现页的两栏内容。 */
+private enum class ExploreFeed { HOT, FAVORITES }
+
+/**
+ * 发现页。
+ *
+ * 顶部下拉框切换平台（网易云 / QQ 音乐 / 哔哩哔哩），
+ * 下方分「热门」与「我喜欢」。选中网易云时额外展示完整排行榜入口，
+ * 保留原有的榜单浏览能力。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ExploreScreen(
     navController: NavHostController,
     exploreScreenViewModel: ExploreScreenViewModel = hiltViewModel(),
-    sharedTransitionScope: SharedTransitionScope,
-    animatedContentScope: AnimatedContentScope
 ) {
-
     val topListState by exploreScreenViewModel.topList.collectAsState()
     val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+
+    var selected by remember { mutableStateOf(PlatformId.NETEASE) }
+    var feed by remember { mutableStateOf(ExploreFeed.HOT) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(false) }
+    var tracks by remember { mutableStateOf<List<PlatformTrack>>(emptyList()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var loggedIn by remember { mutableStateOf(false) }
+    var pendingSource by remember { mutableStateOf<Pair<PlatformTrack, PlaybackSource>?>(null) }
+
+    suspend fun load() {
+        loading = true
+        error = null
+        tracks = emptyList()
+        val result = withContext(Dispatchers.IO) {
+            loggedIn = PlatformManager.platform(selected)?.isLoggedIn() == true
+            when (feed) {
+                ExploreFeed.HOT -> PlatformManager.hotTracks(selected, 0, 50)
+                ExploreFeed.FAVORITES -> PlatformManager.favorites(selected, 0, 50)
+            }
+        }
+        result.fold(
+            onSuccess = { tracks = it },
+            onFailure = { error = it.message ?: "加载失败" },
+        )
+        loading = false
+    }
+
+    LaunchedEffect(selected, feed) { load() }
 
     Scaffold(topBar = {
         TopBar(navController = navController, titleRes = R.string.explore)
     }) { padding ->
-        LazyColumn(contentPadding = padding) {
+        LazyColumn(
+            modifier = Modifier.padding(padding).fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 12.dp),
+        ) {
+            // 平台切换：放在发现页最上方，一眼可见。
             item {
-                topListState?.onSuccess {
-
-                    NavigationTitle(
-                        title = stringResource(R.string.top_list),
-                        modifier = Modifier.animateItem(),
-                        onClick = {
-                            navController.navigate(Screen.TopList.route)
-                        }
-                    )
-
-                    LazyHorizontalGrid(
-                        rows = GridCells.Fixed(4),
-                        contentPadding = PaddingValues(6.dp),
-                        state = gridState,
-                        flingBehavior = rememberSnapFlingBehavior(
-                            gridState,
-                            snapPosition = SnapPosition.Start
-                        ),
-                        modifier = Modifier
-                            .height((TopListHeight + 12.dp) * 4 + 12.dp)
-                            .animateItem()
-                    ) {
-                        items(it.list) { topList ->
-                            TopListButton(
-                                title = topList.name, onClick = {
-                                    navController.navigate(
-                                        PlaylistNav(
-                                            playlistId = topList.id,
-                                            limit = topList.trackCount
+                Box(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                    TextButton(onClick = { menuOpen = true }) {
+                        Text(
+                            text = selected.displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                    }
+                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                        PlatformId.entries.forEach { platform ->
+                            val isLoggedIn = remember(platform, loggedIn) {
+                                PlatformManager.platform(platform)?.isLoggedIn() == true
+                            }
+                            DropdownMenuItem(
+                                text = {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(platform.displayName)
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (isLoggedIn) "已登录" else "未登录",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isLoggedIn) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                         )
-                                    )
-                                }, modifier = Modifier
-                                    .padding(6.dp)
-                                    .width(180.dp)
+                                    }
+                                },
+                                onClick = {
+                                    selected = platform
+                                    menuOpen = false
+                                },
                             )
                         }
                     }
                 }
             }
+
+            item {
+                TabRow(selectedTabIndex = feed.ordinal) {
+                    Tab(
+                        selected = feed == ExploreFeed.HOT,
+                        onClick = { feed = ExploreFeed.HOT },
+                        text = { Text(stringResource(R.string.platform_hot)) },
+                    )
+                    Tab(
+                        selected = feed == ExploreFeed.FAVORITES,
+                        onClick = { feed = ExploreFeed.FAVORITES },
+                        text = { Text(stringResource(R.string.platform_favorites)) },
+                    )
+                }
+            }
+
+            // 网易云保留完整排行榜入口，其他平台没有多榜单概念。
+            if (selected == PlatformId.NETEASE && feed == ExploreFeed.HOT) {
+                topListState?.onSuccess { topList ->
+                    item {
+                        NavigationTitle(
+                            title = stringResource(R.string.top_list),
+                            onClick = { navController.navigate(Screen.TopList.route) },
+                        )
+                        LazyHorizontalGrid(
+                            rows = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(6.dp),
+                            state = gridState,
+                            flingBehavior = rememberSnapFlingBehavior(
+                                gridState,
+                                snapPosition = SnapPosition.Start,
+                            ),
+                            modifier = Modifier.height((TopListHeight + 12.dp) * 2 + 12.dp),
+                        ) {
+                            items(topList.list) { topList ->
+                                TopListButton(
+                                    title = topList.name,
+                                    onClick = {
+                                        navController.navigate(
+                                            PlaylistNav(
+                                                playlistId = topList.id,
+                                                limit = topList.trackCount,
+                                            )
+                                        )
+                                    },
+                                    modifier = Modifier.padding(6.dp).width(180.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            when {
+                loading -> item {
+                    Box(
+                        Modifier.fillMaxWidth().height(120.dp),
+                        contentAlignment = Alignment.Center,
+                    ) { CircularProgressIndicator() }
+                }
+
+                feed == ExploreFeed.FAVORITES && !loggedIn -> item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = stringResource(
+                                R.string.platform_login_first,
+                                selected.displayName,
+                            ),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(
+                            onClick = { navController.navigate(Screen.PlatformAccounts.route) }
+                        ) { Text(stringResource(R.string.login)) }
+                    }
+                }
+
+                error != null -> item {
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(
+                            text = error!!,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(onClick = { scope.launch { load() } }) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    }
+                }
+
+                tracks.isEmpty() -> item {
+                    Box(
+                        Modifier.fillMaxWidth().height(120.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = stringResource(R.string.platform_no_tracks),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                else -> items(tracks, key = { it.stableKey }) { track ->
+                    Box(Modifier.padding(horizontal = 12.dp)) {
+                        PlatformTrackRow(track) {
+                            scope.launch {
+                                val source = withContext(Dispatchers.IO) {
+                                    PlatformManager.resolvePlayback(track, "exhigh")
+                                }
+                                pendingSource = track to source
+                                if (source is PlaybackSource.Full) {
+                                    PlayerController.controller?.let { controller ->
+                                        controller.setMediaItem(track.toMediaItem(source.url))
+                                        controller.prepare()
+                                        controller.play()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+    }
+
+    pendingSource?.let { (track, source) ->
+        PlaybackSourceDialog(
+            trackName = track.name,
+            source = source,
+            onDismiss = { pendingSource = null },
+        )
     }
 }

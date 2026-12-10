@@ -122,8 +122,6 @@
     <string name="platform_accounts">平台账号</string>
     <string name="platform_accounts_hint">每个平台独立登录，登录后在对应平台内搜索、播放与收藏。退出某个平台不影响其他平台。</string>
     <string name="platform_logged_in_count">已登录 %1$d 个平台，点击管理</string>
-    <string name="platform_browse">平台音乐</string>
-    <string name="platform_browse_hint">切换平台查看热门与我喜欢</string>
     <string name="platform_hot">热门</string>
     <string name="platform_favorites">我喜欢</string>
     <string name="platform_login_first">请先登录%1$s，才能读取该账号的收藏</string>
