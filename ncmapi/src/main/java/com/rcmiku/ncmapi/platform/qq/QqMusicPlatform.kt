@@ -18,6 +18,8 @@ import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.isSuccess
 import kotlinx.coroutines.Dispatchers
@@ -249,12 +251,16 @@ class QqMusicPlatform(
                 .ifBlank { encryptUin(uin) }
             val body = requestJson(
                 "https://u.y.qq.com/cgi-bin/musicu.fcg",
-                mapOf(
-                    "format" to "json",
-                    "data" to """{"comm":{"ct":24,"cv":0},"req_1":{"module":"music.srfDissInfo.DissInfo","method":"CgiGetDiss","param":{"disstid":0,"dirid":201,"tag":true,"song_begin":$offset,"song_num":$limit,"userinfo":true,"orderlist":true,"uin":"$uin","encrypt_uin":"$encryptUin"}}}""",
-                ),
+                """{"comm":{"ct":24,"cv":0,"uin":"$uin"},"req_1":{"module":"music.srfDissInfo.DissInfo","method":"CgiGetDiss","param":{"disstid":0,"dirid":201,"tag":true,"song_begin":$offset,"song_num":$limit,"userinfo":true,"orderlist":true,"encrypt_uin":"$encryptUin","uin":"$uin"}}}""",
+                isPost = true,
             )
-            val data = body.path("req_1", "data", "data")?.jsonObject
+            val req = body["req_1"]?.jsonObject
+            val data = req?.get("data")?.jsonObject?.get("data")?.jsonObject
+            // 外层 req_1.code 非 0 说明整个请求被拒（常见是未登录或参数不合规）。
+            val outerCode = req?.get("code")?.jsonPrimitive?.intOrNull
+            if (outerCode != null && outerCode != 0) {
+                throw IllegalStateException("QQ 音乐收藏请求被拒（$outerCode）")
+            }
             // 接口层面的业务错误要暴露出来，否则用户只看到"空列表"，
             // 无法区分"确实没收藏"和"接口被拒"。
             val innerCode = data?.get("code")?.jsonPrimitive?.intOrNull
@@ -420,7 +426,33 @@ class QqMusicPlatform(
         }
         val text = response.bodyAsText()
         check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
-        // 部分接口返回 JSONP 包裹，剥掉外层再解析。
+        return parseJsonp(text)
+    }
+
+    /**
+     * musicu 网关的标准用法是 POST + JSON body。
+     *
+     * 部分接口（如取收藏夹）用 GET 传 data 会返回 param error，
+     * 必须走这个重载。
+     */
+    private suspend fun requestJson(
+        url: String,
+        body: String,
+        isPost: Boolean,
+    ): JsonObject {
+        val response = client.post(url) {
+            header("Content-Type", "application/json")
+            val cookie = cookieHeader()
+            if (cookie.isNotBlank()) header("Cookie", cookie)
+            setBody(body)
+        }
+        val text = response.bodyAsText()
+        check(response.status.isSuccess()) { "HTTP ${response.status.value}" }
+        return parseJsonp(text)
+    }
+
+    /** 剥掉 JSONP 包裹再解析。 */
+    private fun parseJsonp(text: String): JsonObject {
         val jsonText = text.trim()
             .removePrefix("callback(")
             .removeSuffix(")")

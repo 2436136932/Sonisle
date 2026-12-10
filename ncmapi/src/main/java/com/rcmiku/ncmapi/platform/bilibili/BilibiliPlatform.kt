@@ -99,7 +99,11 @@ class BilibiliPlatform(
                 loggedIn = isLogin,
                 nickname = data?.get("uname")?.jsonPrimitive?.contentOrNull.orEmpty(),
                 avatarUrl = data?.get("face")?.jsonPrimitive?.contentOrNull.orEmpty(),
-                userId = data?.get("mid")?.jsonPrimitive?.contentOrNull.orEmpty(),
+                userId = data?.get("mid")?.let {
+                    // mid 是数字型 JsonPrimitive，contentOrNull 会返回 null。
+                    it.jsonPrimitive.contentOrNull ?: it.jsonPrimitive.intOrNull?.toString()
+                        ?: it.jsonPrimitive.longOrNull?.toString()
+                }.orEmpty(),
                 vipLabel = if (data?.get("vipStatus")?.jsonPrimitive?.intOrNull == 1) "大会员" else "",
                 errorMessage = if (isLogin) "" else "B 站登录状态已失效",
             )
@@ -217,15 +221,30 @@ class BilibiliPlatform(
             return@withContext Result.failure(IllegalStateException("请先登录哔哩哔哩"))
         }
         runCatching {
+            // mid 在 nav 返回里是数字，contentOrNull 对数字返回 null，
+            // 必须走 content 或直接取整型，否则 up_mid 传空必然查不到收藏夹。
             val mid = account().getOrNull()?.userId.orEmpty()
+                .ifBlank { sessions.get(id)["DedeUserID"].orEmpty() }
+            check(mid.isNotBlank()) { "B 站登录信息缺少用户 ID，请重新登录" }
+
             val folders = requestJson(
                 "https://api.bilibili.com/x/v3/fav/folder/created/list-all",
                 mapOf("up_mid" to mid),
             )
-            val defaultFolder = folders["data"]?.jsonObject?.get("list")?.jsonArray
-                ?.firstOrNull()?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
+            val list = folders["data"]?.jsonObject?.get("list")?.jsonArray.orEmpty()
+            if (list.isEmpty()) {
+                // 没有自建收藏夹时，B 站仍有一个默认收藏夹，尝试直接读。
+                return@runCatching playlistTracks("0", offset, limit).getOrThrow()
+            }
+            // 优先取默认收藏夹（attr 含 1 表示默认），否则取第一个。
+            val folderId = list.firstOrNull {
+                val attr = it.jsonObject["attr"]?.jsonPrimitive?.intOrNull ?: 0
+                attr and 1 == 1
+            }?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
+                ?: list.first().jsonObject["id"]?.jsonPrimitive?.longOrNull
                 ?: return@runCatching emptyList()
-            playlistTracks(defaultFolder.toString(), offset, limit).getOrThrow()
+
+            playlistTracks(folderId.toString(), offset, limit).getOrThrow()
         }
     }
 
@@ -317,7 +336,10 @@ class BilibiliPlatform(
                         coverUrl = item["cover"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         durationMs = (item["duration"]?.jsonPrimitive?.longOrNull ?: 0L) * 1000,
                         extra = buildMap {
-                            item["id"]?.jsonPrimitive?.contentOrNull?.let { put("aid", it) }
+                            // aid 是数字型，contentOrNull 取不到，要按整型转字符串。
+                            item["id"]?.jsonPrimitive?.let { p ->
+                                (p.contentOrNull ?: p.longOrNull?.toString())?.let { put("aid", it) }
+                            }
                         },
                     )
                 }
