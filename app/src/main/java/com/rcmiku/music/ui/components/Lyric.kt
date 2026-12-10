@@ -83,8 +83,11 @@ fun Lyric(
     LaunchedEffect(currentMediaId) {
         currentIndex = 0
         coroutineScope.launch {
-            currentMediaId?.let {
-                lyricViewModel.fetchLyric(it.toLong())
+            // 平台曲目的 mediaId 带前缀（qq:xxx / bilibili:BVxxx），
+            // 直接 toLong() 会抛 NumberFormatException 并崩溃。
+            // 只有网易云的纯数字 mediaId 才有歌词可取。
+            currentMediaId?.toLongOrNull()?.let {
+                lyricViewModel.fetchLyric(it)
             }
         }
     }
