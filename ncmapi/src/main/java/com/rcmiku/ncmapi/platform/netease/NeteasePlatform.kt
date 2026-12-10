@@ -2,6 +2,7 @@ package com.rcmiku.ncmapi.platform.netease
 
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
 import com.rcmiku.ncmapi.api.account.AccountApi
+import com.rcmiku.ncmapi.api.apiGet
 import com.rcmiku.ncmapi.api.account.UserPlaylistType
 import com.rcmiku.ncmapi.api.player.PlayerApi
 import com.rcmiku.ncmapi.api.player.SongLevel
@@ -9,6 +10,7 @@ import com.rcmiku.ncmapi.api.playlist.PlaylistApi
 import com.rcmiku.ncmapi.api.search.SearchApi
 import com.rcmiku.ncmapi.api.search.SearchType
 import com.rcmiku.ncmapi.model.Song
+import com.rcmiku.ncmapi.model.SongDetailResponse
 import com.rcmiku.ncmapi.platform.MusicPlatform
 import com.rcmiku.ncmapi.platform.PlatformAccountState
 import com.rcmiku.ncmapi.platform.PlatformCapabilities
@@ -183,21 +185,42 @@ class NeteasePlatform(
             }
         }
 
+    /**
+     * 网易云「我喜欢」。
+     *
+     * 喜欢接口只返回 ID 列表，不带歌曲信息，必须再用 song/detail 补全，
+     * 否则界面上只能显示"未知歌曲 / 未知歌手"。
+     */
     override suspend fun favoriteTracks(
         offset: Int,
         limit: Int,
     ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
-        // 网易云的喜欢是"全部 ID 列表"，分页在本地切分。
-        AccountApi.favoriteSongIds().map { response ->
-            response.ids.drop(offset).take(limit).map { songId ->
-                PlatformTrack(
-                    platform = id,
-                    platformId = songId.toString(),
-                    name = "",
-                    artists = "",
-                )
-            }
+        AccountApi.favoriteSongIds().mapCatching { response ->
+            val pageIds = response.ids.drop(offset).take(limit)
+            if (pageIds.isEmpty()) return@mapCatching emptyList()
+            songDetails(pageIds).map { it.toPlatformTrack() }
         }
+    }
+
+    /**
+     * 按 ID 批量取歌曲详情。
+     *
+     * 必须用 /api/v3/song/detail：老接口 /api/song/detail 返回的是
+     * artists / album / duration 这套旧字段，而 Song 模型用的是
+     * ar / al / dt，直接反序列化会全部落到默认值（名字和歌手都空）。
+     */
+    private suspend fun songDetails(ids: List<Long>): List<Song> {
+        if (ids.isEmpty()) return emptyList()
+        val result = mutableListOf<Song>()
+        ids.chunked(200).forEach { chunk ->
+            val payload = chunk.joinToString(",", "[", "]") { """{"id":$it}""" }
+            val parsed = apiGet<SongDetailResponse>(
+                "/v3/song/detail",
+                mapOf("c" to payload),
+            ).getOrNull()
+            parsed?.songs?.let { result.addAll(it) }
+        }
+        return result
     }
 
     override suspend fun setFavorite(track: PlatformTrack, liked: Boolean): Result<Unit> =

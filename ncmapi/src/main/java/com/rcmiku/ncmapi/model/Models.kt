@@ -472,3 +472,15 @@ data class ApiCodeResponse(
     val message: String? = null,
     val msg: String? = null
 )
+
+/**
+ * /api/v3/song/detail 的返回。
+ *
+ * 这个接口返回新字段格式（Song 里的 ar / al / dt），
+ * 老的 /api/song/detail 是 artists / album / duration，两者不能混用。
+ */
+@Serializable
+data class SongDetailResponse(
+    val songs: List<Song> = emptyList(),
+    val code: Int = 0,
+)
