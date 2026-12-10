@@ -97,6 +97,12 @@ sealed interface PlaybackSource {
          * 界面要明确告诉用户，避免"以为听的是 A 平台，其实是 B 平台"。
          */
         val substitutedFrom: PlatformId? = null,
+        /**
+         * 音频的 MIME 类型。
+         *
+         * B 站的 dash 地址没有文件扩展名，不声明类型时播放器会一直停在加载中。
+         */
+        val mimeType: String = "",
     ) : PlaybackSource
 
     /** 只有试听片段。 */

@@ -238,6 +238,10 @@ class BilibiliPlatform(
                 url = url2,
                 qualityLabel = "B 站音轨",
                 servedBy = id,
+                // dash 响应里直接给了 MIME，播放器需要它才能正确初始化解码器。
+                mimeType = audioObj?.get("mimeType")?.jsonPrimitive?.contentOrNull
+                    ?: audioObj?.get("mime_type")?.jsonPrimitive?.contentOrNull
+                    ?: "audio/mp4",
             )
         }
     }

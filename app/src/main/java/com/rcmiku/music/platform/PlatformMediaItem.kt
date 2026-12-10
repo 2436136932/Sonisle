@@ -19,7 +19,7 @@ const val EXTRA_PLATFORM_TRACK = "platformTrack"
  * [uri] 可以直接给本地文件（离线播放），也可以留空由播放服务按平台解析。
  * mediaId 用 "platform:platformId"，避免不同平台的数字 ID 撞车。
  */
-fun PlatformTrack.toMediaItem(uri: String? = null): MediaItem {
+fun PlatformTrack.toMediaItem(uri: String? = null, mimeType: String? = null): MediaItem {
     val builder = MediaItem.Builder()
         // 网易云沿用纯数字 mediaId：播放上报、收藏切换都依赖 mediaId.toLongOrNull()，
         // 加前缀会让这些既有逻辑静默失效。其他平台才用 "platform:id" 形式避免撞号。
@@ -49,7 +49,15 @@ fun PlatformTrack.toMediaItem(uri: String? = null): MediaItem {
                 .build()
         )
     if (!uri.isNullOrBlank()) {
-        runCatching { builder.setUri(uri) }
+        runCatching {
+            builder.setUri(uri)
+            // B 站的 dash 音频地址没有扩展名提示，必须显式声明 MIME，
+            // 否则播放器无法初始化解码器，会一直停在加载中。
+            val declared = mimeType?.takeIf { it.isNotBlank() }
+            if (declared != null) {
+                builder.setMimeType(declared)
+            }
+        }
     }
     return builder.build()
 }

@@ -183,7 +183,7 @@ fun ExploreScreen(
                             // 之前是 setMediaItem 后立刻 prepare()+play()，
                             // 但 setMediaItem 是异步的，prepare 可能作用在旧条目上，
                             // 结果是 READY 却不播放（日志里 state=3 且 isPlaying=false）。
-                            val item = track.toMediaItem(source.url)
+                            val item = track.toMediaItem(source.url, source.mimeType)
                             controller.setMediaItem(item)
                             controller.prepare()
                             controller.seekTo(0)
