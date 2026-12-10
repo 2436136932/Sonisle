@@ -183,12 +183,27 @@ class QqMusicPlatform(
                 isPost = true,
             )
             val data = body.path("req", "data")?.jsonObject
-            val purl = data?.get("midurlinfo")?.jsonArray?.firstOrNull()
-                ?.jsonObject?.get("purl")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val info = data?.get("midurlinfo")?.jsonArray?.firstOrNull()?.jsonObject
+            val purl = info?.get("purl")?.jsonPrimitive?.contentOrNull.orEmpty()
+            val resultCode = info?.get("result")?.jsonPrimitive?.intOrNull ?: 0
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "qq.play mid=$mid prefix=$prefix result=$resultCode purl=${purl.isNotBlank()}"
+            )
             if (purl.isBlank()) {
+                // result 是 QQ 返回的具体原因，据此给出准确提示而不是笼统的"版权受限"。
+                val (reason, message) = when (resultCode) {
+                    101404 -> UnavailableReason.VIP_REQUIRED to
+                        "QQ 音乐需要会员权益才能播放这首歌"
+                    104003 -> UnavailableReason.VIP_REQUIRED to
+                        "QQ 音乐缺少播放票据，请重新登录"
+                    0 -> (if (track.isVip) UnavailableReason.VIP_REQUIRED else UnavailableReason.COPYRIGHT) to
+                        (if (track.isVip) "QQ 音乐会员歌曲" else "QQ 音乐未返回可播放地址")
+                    else -> UnavailableReason.COPYRIGHT to
+                        "QQ 音乐拒绝播放（错误码 $resultCode）"
+                }
                 return@runCatching PlaybackSource.Unavailable(
-                    reason = if (track.isVip) UnavailableReason.VIP_REQUIRED else UnavailableReason.COPYRIGHT,
-                    message = if (track.isVip) "QQ 音乐会员歌曲，需要登录且有对应权益" else "QQ 音乐未返回可播放地址",
+                    reason = reason,
+                    message = message,
                     platform = id,
                 )
             }

@@ -125,7 +125,8 @@ fun ExploreScreen(
             loading = true
             error = null
             val result = withContext(Dispatchers.IO) {
-                PlatformManager.playlistTracks(selected, folderId, 0, 100)
+                // B 站收藏夹单页上限 40，其余平台没有这个限制。
+                PlatformManager.playlistTracks(selected, folderId, 0, 40)
             }
             result.fold(
                 onSuccess = { folderTracks = it },

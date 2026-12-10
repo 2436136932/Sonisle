@@ -340,19 +340,30 @@ class BilibiliPlatform(
         runCatching {
             // 收藏夹条目用 folder:<id> 标识，取内容时剥掉前缀。
             val mediaId = playlistId.removePrefix("folder:")
-            val page = offset / limit + 1
+            // 实测 ps 上限是 40：传 50 或 100 会直接返回 code=-400 请求错误，
+            // 表现就是"点进去是空的"。这里硬性截断。
+            val pageSize = limit.coerceIn(1, 40)
+            val page = offset / pageSize + 1
             val body = requestJson(
                 "https://api.bilibili.com/x/v3/fav/resource/list",
                 mapOf(
                     "media_id" to mediaId,
                     "pn" to page.toString(),
-                    "ps" to limit.toString(),
+                    "ps" to pageSize.toString(),
                     "platform" to "web",
                 ),
             )
+            val code = body["code"]?.jsonPrimitive?.intOrNull ?: 0
+            // -400 通常是分页参数越界；这里已经截断过 ps，出现说明还有别的问题，
+            // 必须报出来而不是返回空列表。
+            if (code != 0) {
+                throw IllegalStateException(
+                    "B 站收藏夹读取失败（$code ${body["message"]?.jsonPrimitive?.contentOrNull.orEmpty()}）"
+                )
+            }
             val medias = body["data"]?.jsonObject?.get("medias")?.jsonArray.orEmpty()
             com.rcmiku.ncmapi.utils.DebugLog.append(
-                "bili.folder media=$mediaId pn=$page code=${body["code"]} medias=${medias.size}"
+                "bili.folder media=$mediaId pn=$page ps=$pageSize medias=${medias.size}"
             )
             medias
                 .mapNotNull { element ->
