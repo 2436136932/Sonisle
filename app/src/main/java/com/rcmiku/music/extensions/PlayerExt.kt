@@ -110,7 +110,8 @@ fun Player.removeSong(mediaId: String) {
         val songIndex = currentMediaItems.indexOfFirst { it.mediaId == mediaId }
         if (songIndex != -1) {
             removeMediaItem(songIndex)
-            SongListUtil.removeSong(mediaId.toLong())
+            // 平台曲目的 mediaId 带前缀（qq:xxx），toLong() 会抛异常。
+            mediaId.toLongOrNull()?.let { SongListUtil.removeSong(it) }
         }
     }
 }

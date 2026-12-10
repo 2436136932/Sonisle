@@ -244,7 +244,9 @@ class PlaybackService : MediaSessionService() {
     fun updateCustomLayout() {
         mediaSession?.setCustomLayout(
             ImmutableList.of(
-                if (favoriteSongIds.contains(mediaSession?.player?.currentMediaItem?.mediaId?.toLong())) favoriteButtonOn else favoriteButton,
+                // 平台曲目的 mediaId 是 "qq:xxx" / "bilibili:BVxxx" 这种带前缀的字符串，
+                // 直接 toLong() 会抛 NumberFormatException 并崩溃。必须用 toLongOrNull()。
+                if (favoriteSongIds.contains(mediaSession?.player?.currentMediaItem?.mediaId?.toLongOrNull())) favoriteButtonOn else favoriteButton,
                 if (mediaSession?.player?.shuffleModeEnabled != false) shuffleButtonOn else shuffleButton
             )
         )

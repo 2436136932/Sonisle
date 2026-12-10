@@ -236,7 +236,8 @@ fun Player(
                             }
                         ) {
                             Icon(
-                                if (songIds.contains(mediaId?.toLong())) FavoriteFill else Favorite,
+                                // 平台曲目的 mediaId 带前缀（qq:xxx），toLong() 会抛异常。
+                                if (songIds.contains(mediaId?.toLongOrNull())) FavoriteFill else Favorite,
                                 contentDescription = null
                             )
                         }
