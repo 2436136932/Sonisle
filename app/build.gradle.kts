@@ -30,8 +30,8 @@ android {
         applicationId = "com.sonisle.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 16
-        versionName = "3.3.7"
+        versionCode = 18
+        versionName = "3.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

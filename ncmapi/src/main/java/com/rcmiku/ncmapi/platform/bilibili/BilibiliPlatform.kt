@@ -217,6 +217,15 @@ class BilibiliPlatform(
     override suspend fun lyrics(track: PlatformTrack): Result<PlatformLyric> =
         Result.failure(UnsupportedOperationException("B 站视频没有音乐歌词"))
 
+    /** B 站的收藏天然是多个收藏夹，按收藏夹分组展示。 */
+    override val favoritesAreFolders: Boolean get() = true
+
+    /**
+     * B 站「我喜欢」= 全部收藏夹。
+     *
+     * 每个收藏夹作为一个可点进去的条目，保留用户原本的组织方式，
+     * 而不是把所有内容混成一个列表。
+     */
     override suspend fun favoriteTracks(
         offset: Int,
         limit: Int,
@@ -225,8 +234,6 @@ class BilibiliPlatform(
             return@withContext Result.failure(IllegalStateException("请先登录哔哩哔哩"))
         }
         runCatching {
-            // mid 在 nav 返回里是数字，contentOrNull 对数字返回 null，
-            // 必须走 content 或直接取整型，否则 up_mid 传空必然查不到收藏夹。
             val mid = account().getOrNull()?.userId.orEmpty()
                 .ifBlank { sessions.get(id)["DedeUserID"].orEmpty() }
             check(mid.isNotBlank()) { "B 站登录信息缺少用户 ID，请重新登录" }
@@ -237,21 +244,31 @@ class BilibiliPlatform(
             )
             val list = folders["data"]?.jsonObject?.get("list")?.jsonArray.orEmpty()
             com.rcmiku.ncmapi.utils.DebugLog.append(
-                "bili.favorites mid=$mid code=${folders["code"]} folders=${list.size}"
+                "bili.favorites mid=$mid folders=${list.size}"
             )
-            if (list.isEmpty()) {
-                // 没有自建收藏夹时，B 站仍有一个默认收藏夹，尝试直接读。
-                return@runCatching playlistTracks("0", offset, limit).getOrThrow()
-            }
-            // 优先取默认收藏夹（attr 含 1 表示默认），否则取第一个。
-            val folderId = list.firstOrNull {
-                val attr = it.jsonObject["attr"]?.jsonPrimitive?.intOrNull ?: 0
-                attr and 1 == 1
-            }?.jsonObject?.get("id")?.jsonPrimitive?.longOrNull
-                ?: list.first().jsonObject["id"]?.jsonPrimitive?.longOrNull
-                ?: return@runCatching emptyList()
 
-            playlistTracks(folderId.toString(), offset, limit).getOrThrow()
+            // 每个收藏夹映射成一个条目：platformId 存收藏夹 ID，
+            // 点进去时用 playlistTracks 取该夹内的音视频。
+            list.mapNotNull { element ->
+                val o = element as? JsonObject ?: return@mapNotNull null
+                val folderId = o["id"]?.jsonPrimitive?.let {
+                    it.contentOrNull?.toLongOrNull() ?: it.longOrNull
+                } ?: return@mapNotNull null
+                val count = o["media_count"]?.jsonPrimitive?.intOrNull ?: 0
+                PlatformTrack(
+                    platform = this@BilibiliPlatform.id,
+                    platformId = "folder:$folderId",
+                    name = o["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    // 收藏夹列表接口不返回封面，这里显示数量更有用。
+                    artists = "$count 个内容",
+                    coverUrl = "",
+                    extra = buildMap {
+                        put("folderId", folderId.toString())
+                        put("isFolder", "1")
+                        put("mediaCount", count.toString())
+                    },
+                )
+            }
         }
     }
 
@@ -321,10 +338,12 @@ class BilibiliPlatform(
         limit: Int,
     ): Result<List<PlatformTrack>> = withContext(Dispatchers.IO) {
         runCatching {
+            // 收藏夹条目用 folder:<id> 标识，取内容时剥掉前缀。
+            val mediaId = playlistId.removePrefix("folder:")
             val body = requestJson(
                 "https://api.bilibili.com/x/v3/fav/resource/list",
                 mapOf(
-                    "media_id" to playlistId,
+                    "media_id" to mediaId,
                     "pn" to (offset / limit + 1).toString(),
                     "ps" to limit.toString(),
                     "platform" to "web",

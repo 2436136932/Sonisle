@@ -94,11 +94,15 @@ fun ExploreScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var loggedIn by remember { mutableStateOf(false) }
     var pendingSource by remember { mutableStateOf<Pair<PlatformTrack, PlaybackSource>?>(null) }
+    // 进入某个收藏夹后的曲目列表；为空表示停留在收藏夹列表。
+    var folderTracks by remember { mutableStateOf<List<PlatformTrack>?>(null) }
+    var folderTitle by remember { mutableStateOf("") }
 
     suspend fun load() {
         loading = true
         error = null
         tracks = emptyList()
+        folderTracks = null
         val result = withContext(Dispatchers.IO) {
             loggedIn = PlatformManager.platform(selected)?.isLoggedIn() == true
             when (feed) {
@@ -113,7 +117,42 @@ fun ExploreScreen(
         loading = false
     }
 
+    /** 进入某个收藏夹，读取其中的音视频。 */
+    fun openFolder(track: PlatformTrack) {
+        val folderId = track.extra["folderId"] ?: track.platformId.removePrefix("folder:")
+        folderTitle = track.name
+        scope.launch {
+            loading = true
+            error = null
+            val result = withContext(Dispatchers.IO) {
+                PlatformManager.playlistTracks(selected, folderId, 0, 100)
+            }
+            result.fold(
+                onSuccess = { folderTracks = it },
+                onFailure = { error = it.message ?: "收藏夹读取失败" },
+            )
+            loading = false
+        }
+    }
+
     LaunchedEffect(selected, feed) { load() }
+
+    /** 解析播放地址并开始播放。 */
+    fun play(track: PlatformTrack) {
+        scope.launch {
+            val source = withContext(Dispatchers.IO) {
+                PlatformManager.resolvePlayback(track, "exhigh")
+            }
+            pendingSource = track to source
+            if (source is PlaybackSource.Full) {
+                PlayerController.controller?.let { controller ->
+                    controller.setMediaItem(track.toMediaItem(source.url))
+                    controller.prepare()
+                    controller.play()
+                }
+            }
+        }
+    }
 
     Scaffold(topBar = {
         TopBar(navController = navController, titleRes = R.string.explore)
@@ -290,20 +329,40 @@ fun ExploreScreen(
                     }
                 }
 
-                else -> items(tracks, key = { it.stableKey }) { track ->
-                    Box(Modifier.padding(horizontal = 12.dp)) {
-                        PlatformTrackRow(track) {
-                            scope.launch {
-                                val source = withContext(Dispatchers.IO) {
-                                    PlatformManager.resolvePlayback(track, "exhigh")
+                else -> {
+                    // 收藏夹内部：显示返回入口和夹内音视频。
+                    folderTracks?.let { inner ->
+                        item {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                TextButton(onClick = { folderTracks = null }) {
+                                    Text("← ${stringResource(R.string.platform_favorites)}")
                                 }
-                                pendingSource = track to source
-                                if (source is PlaybackSource.Full) {
-                                    PlayerController.controller?.let { controller ->
-                                        controller.setMediaItem(track.toMediaItem(source.url))
-                                        controller.prepare()
-                                        controller.play()
-                                    }
+                                Text(
+                                    text = "$folderTitle · ${inner.size}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        items(inner, key = { it.stableKey }) { track ->
+                            Box(Modifier.padding(horizontal = 12.dp)) {
+                                PlatformTrackRow(track) { play(track) }
+                            }
+                        }
+                        return@LazyColumn
+                    }
+
+                    items(tracks, key = { it.stableKey }) { track ->
+                        Box(Modifier.padding(horizontal = 12.dp)) {
+                            PlatformTrackRow(track) {
+                                // B 站的收藏条目是收藏夹，点进去看内容；其余直接播放。
+                                if (track.extra["isFolder"] == "1") {
+                                    openFolder(track)
+                                } else {
+                                    play(track)
                                 }
                             }
                         }

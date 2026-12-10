@@ -59,6 +59,15 @@ interface MusicPlatform {
      */
     suspend fun hotTracks(offset: Int, limit: Int): Result<List<PlatformTrack>> =
         Result.failure(UnsupportedOperationException("该平台暂不支持热门榜单"))
+
+    /**
+     * 「我喜欢」是否应该按收藏夹分组展示。
+     *
+     * B 站的收藏本来就是多个收藏夹，直接把所有内容混成一个列表会丢失结构，
+     * 用户也没法只挑某一个收藏夹来听。
+     */
+    val favoritesAreFolders: Boolean
+        get() = false
 }
 
 /** 统一后的歌单模型。 */

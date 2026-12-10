@@ -255,10 +255,11 @@ class QqMusicPlatform(
                 isPost = true,
             )
             val req = body["req_1"]?.jsonObject
-            val data = req?.get("data")?.jsonObject?.get("data")?.jsonObject
-            // 记录原始响应，便于在真机上定位字段问题（DebugLog 可在设置里导出）。
+            // 注意层级：CgiGetDiss 的 dirinfo / songlist 直接在 req_1.data 下，
+            // 写成 req_1.data.data 会多取一层，导致永远拿不到字段。
+            val data = req?.get("data")?.jsonObject
             com.rcmiku.ncmapi.utils.DebugLog.append(
-                "qq.favorites outer=${req?.get("code")} len=${body.toString().length} " +
+                "qq.favorites outer=${req?.get("code")} " +
                     "keys=${data?.keys?.joinToString(",").orEmpty()}"
             )
             // 外层 req_1.code 非 0 说明整个请求被拒（常见是未登录或参数不合规）。
