@@ -13,10 +13,12 @@ import com.rcmiku.ncmapi.platform.PlaybackSource
 import com.rcmiku.ncmapi.platform.bilibili.BilibiliPlatform
 import com.rcmiku.ncmapi.platform.netease.NeteasePlatform
 import com.rcmiku.ncmapi.platform.qq.QqMusicPlatform
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * 多平台统一入口。
@@ -135,47 +137,26 @@ object PlatformManager {
 
         if (!allowCrossPlatformFallback) return first
 
-        // 用歌名 + 歌手在其他平台找同版本。
-        //
-        // B 站要特殊对待：它的搜索和播放都不需要登录，
-        // 所以即使没登录也参与换源——这是免费用户能听到歌的主要途径。
-        val alternatives = all().filter { platform ->
-            platform.id != track.platform &&
-                (platform.isLoggedIn() || platform.id == PlatformId.BILIBILI)
-        }
-        if (alternatives.isEmpty()) {
+        // 默认播放最接近的候选；界面上会同时列出其他版本供用户切换。
+        val substitutes = findSubstitutes(track)
+        if (substitutes.isEmpty()) {
             com.rcmiku.ncmapi.utils.DebugLog.append(
-                "fallback skipped: no other platform available (source=${track.platform.key})"
+                "fallback miss: ${track.platform.key} name=${track.name}"
             )
             return first
         }
-        for (alternative in alternatives) {
-            val candidates = alternative.searchTracks(
-                "${track.name} ${track.artists}",
-                0,
-                10,
-            ).getOrNull().orEmpty()
-
-            // B 站返回的是视频标题（如「【4K Hi-Res】晴天-周杰伦」），
-            // 不可能与歌名完全相等，所以按包含关系匹配并打分。
-            val match = candidates
-                .mapNotNull { candidate ->
-                    val score = matchScore(track, candidate)
-                    if (score < 0) null else candidate to score
-                }
-                .maxByOrNull { it.second }
-                ?.first
-                ?: continue
-
-            val resolved = alternative.resolvePlayback(match, preferredQuality).getOrNull()
+        for (candidate in substitutes) {
+            val provider = platform(candidate.platform) ?: continue
+            val resolved = provider.resolvePlayback(candidate.track, preferredQuality)
+                .getOrNull()
             if (resolved is PlaybackSource.Full) {
                 com.rcmiku.ncmapi.utils.DebugLog.append(
-                    "fallback hit: ${track.platform.key} -> ${alternative.id.key} " +
-                        "name=${track.name} cand=${match.name}"
+                    "fallback hit: ${track.platform.key} -> ${candidate.platform.key} " +
+                        "name=${track.name} cand=${candidate.track.name} score=${candidate.score}"
                 )
                 // 保留原始失败原因，同时标注实际来源，界面据此提示用户换了源。
                 return resolved.copy(
-                    servedBy = alternative.id,
+                    servedBy = candidate.platform,
                     substitutedFrom = track.platform,
                 )
             }
@@ -183,9 +164,53 @@ object PlatformManager {
 
         com.rcmiku.ncmapi.utils.DebugLog.append(
             "fallback miss: ${track.platform.key} name=${track.name} " +
-                "tried=${alternatives.joinToString(",") { it.id.key }}"
+                "tried=${substitutes.size}"
         )
         return first
+    }
+
+    /** 一个可切换的替代版本。 */
+    data class SubstituteCandidate(
+        val platform: PlatformId,
+        val track: PlatformTrack,
+        val score: Int,
+    )
+
+    /**
+     * 找出其他平台上与目标歌曲相似的版本，按匹配度降序。
+     *
+     * 只做搜索和打分，不解析播放地址——解析很慢，
+     * 要等用户真正选择或需要自动播放时才做。
+     *
+     * B 站即使未登录也参与：它的搜索与播放都不需要账号。
+     */
+    suspend fun findSubstitutes(
+        track: PlatformTrack,
+        limit: Int = 8,
+    ): List<SubstituteCandidate> = withContext(Dispatchers.IO) {
+        val alternatives = all().filter { platform ->
+            platform.id != track.platform &&
+                (platform.isLoggedIn() || platform.id == PlatformId.BILIBILI)
+        }
+        val found = mutableListOf<SubstituteCandidate>()
+        for (alternative in alternatives) {
+            val candidates = runCatching {
+                alternative.searchTracks("${track.name} ${track.artists}", 0, 10)
+            }.getOrNull()?.getOrNull().orEmpty()
+            candidates.forEach { candidate ->
+                val score = matchScore(track, candidate)
+                if (score >= 0) {
+                    found.add(
+                        SubstituteCandidate(
+                            platform = alternative.id,
+                            track = candidate,
+                            score = score,
+                        )
+                    )
+                }
+            }
+        }
+        found.sortedByDescending { it.score }.take(limit)
     }
 
     /**

@@ -1,6 +1,7 @@
 package com.rcmiku.music.ui.screen
 
 import android.widget.Toast
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -12,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -46,6 +49,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavHostController
@@ -97,6 +101,12 @@ fun ExploreScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var loggedIn by remember { mutableStateOf(false) }
     var pendingSource by remember { mutableStateOf<Pair<PlatformTrack, PlaybackSource>?>(null) }
+    // 换源后保留候选列表，供用户切换其他版本。
+    var substituteCandidates by remember {
+        mutableStateOf<List<PlatformManager.SubstituteCandidate>>(emptyList())
+    }
+    var substituteSource by remember { mutableStateOf<PlatformId?>(null) }
+    var showSubstituteSheet by remember { mutableStateOf(false) }
     // 进入某个收藏夹后的曲目列表；为空表示停留在收藏夹列表。
     var folderTracks by remember { mutableStateOf<List<PlatformTrack>?>(null) }
     var folderTitle by remember { mutableStateOf("") }
@@ -165,14 +175,24 @@ fun ExploreScreen(
             when (source) {
                 // 能正常播放就直接播，不打断用户。
                 is PlaybackSource.Full -> {
-                    // 跨平台换源时提示一下，避免用户以为播的是原平台的版本。
+                    // 跨平台换源：记录下来源与全部候选，用户可以换成别的版本。
                     val swapped = source.substitutedFrom
                     if (swapped != null && swapped != source.servedBy) {
+                        substituteSource = source.servedBy
+                        scope.launch {
+                            val list = withContext(Dispatchers.IO) {
+                                PlatformManager.findSubstitutes(track)
+                            }
+                            substituteCandidates = list
+                        }
                         Toast.makeText(
                             context,
                             "已改用${source.servedBy.displayName}的音源",
                             Toast.LENGTH_SHORT,
                         ).show()
+                    } else {
+                        substituteSource = null
+                        substituteCandidates = emptyList()
                     }
                     val controller = PlayerController.awaitController()
                     val playable = source.url.startsWith("http") ||
@@ -292,6 +312,30 @@ fun ExploreScreen(
                         onClick = { feed = ExploreFeed.FAVORITES },
                         text = { Text(stringResource(R.string.platform_favorites)) },
                     )
+                }
+            }
+
+            // 换源提示：告诉用户实际来自哪个平台，并提供切换入口。
+            substituteSource?.let { source ->
+                item {
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "当前播放来自${source.displayName}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (substituteCandidates.isNotEmpty()) {
+                            TextButton(onClick = { showSubstituteSheet = true }) {
+                                Text("换版本")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -470,6 +514,50 @@ fun ExploreScreen(
             trackName = track.name,
             source = source,
             onDismiss = { pendingSource = null },
+        )
+    }
+
+    // 版本选择：默认已自动播放最接近的，这里给用户换的权利。
+    if (showSubstituteSheet) {
+        AlertDialog(
+            onDismissRequest = { showSubstituteSheet = false },
+            title = { Text("选择其他版本") },
+            text = {
+                if (substituteCandidates.isEmpty()) {
+                    Text("暂时没有找到其他版本")
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 320.dp)) {
+                        items(substituteCandidates, key = { "${it.platform.key}:${it.track.stableKey}" }) { c ->
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        showSubstituteSheet = false
+                                        play(c.track)
+                                    }
+                                    .padding(vertical = 8.dp)
+                            ) {
+                                Text(
+                                    text = c.track.name,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = "${c.platform.displayName} · ${c.track.displaySubtitle}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSubstituteSheet = false }) { Text("关闭") }
+            },
         )
     }
 }
