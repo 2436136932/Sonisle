@@ -198,7 +198,24 @@ class NeteasePlatform(
         AccountApi.favoriteSongIds().mapCatching { response ->
             val pageIds = response.ids.drop(offset).take(limit)
             if (pageIds.isEmpty()) return@mapCatching emptyList()
-            songDetails(pageIds).map { it.toPlatformTrack() }
+            val details = songDetails(pageIds)
+            if (details.isEmpty()) {
+                // 详情接口失败时不能让整个列表消失。
+                // 退回只带 ID 的条目，至少保留数量和可播放性，
+                // 界面会显示为未命名而不是"没有收藏"。
+                return@mapCatching pageIds.map { songId ->
+                    PlatformTrack(
+                        platform = id,
+                        platformId = songId.toString(),
+                        name = "未命名歌曲",
+                        artists = "",
+                    )
+                }
+            }
+            // 详情接口不保证顺序与请求一致，按原 ID 顺序回填。
+            val byId = details.associateBy { it.id }
+            pageIds.mapNotNull { byId[it]?.toPlatformTrack() }
+                .ifEmpty { details.map { it.toPlatformTrack() } }
         }
     }
 

@@ -37,7 +37,7 @@ val apiClient = HttpClient(OkHttp) {
     }
 }
 
-private enum class Encryption { WEAPI, EAPI }
+private enum class Encryption { WEAPI, EAPI, PLAIN }
 private data class Route(val uri: String, val data: Map<String, Any>, val encryption: Encryption)
 private const val WEB_DOMAIN = "https://music.163.com"
 private const val API_DOMAIN = "https://interface.music.163.com"
@@ -80,6 +80,14 @@ private fun route(path: String, p: Map<String, Any>): Route {
         "/user/cloud" -> weapi("/api/v1/cloud/get", mapOf("limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0)))
         "/user/playlist" -> weapi("/api/user/playlist", mapOf("uid" to required("uid"), "limit" to (p["limit"] ?: 30), "offset" to (p["offset"] ?: 0), "includeVideo" to true))
         "/user/record" -> weapi("/api/v1/play/record", mapOf("uid" to required("uid"), "type" to (p["type"] ?: 0)))
+        // 批量取歌曲详情走明文 POST（见 requestSongDetail）。
+        // 不能挂到 eapi/weapi：那两条路径会把整个 body 加密，
+        // 而该接口要求 c 参数保持原样 JSON 明文。
+        "/v3/song/detail" -> Route(
+            "/api/v3/song/detail",
+            mapOf("c" to required("c")),
+            Encryption.PLAIN,
+        )
         else -> error("Unsupported NetEase route: $path")
     }
 }
@@ -119,10 +127,13 @@ private suspend fun send(route: Route, os: String? = null, domain: String? = nul
     val fields = when (route.encryption) {
         Encryption.WEAPI -> NeteaseCrypto.weapi(json)
         Encryption.EAPI -> NeteaseCrypto.eapi(route.uri, json)
+        // 明文：直接表单提交原始 JSON，不加密。
+        Encryption.PLAIN -> mapOf("c" to (data["c"]?.toString() ?: ""))
     }
     val url = when (route.encryption) {
         Encryption.WEAPI -> (domain ?: WEB_DOMAIN) + "/weapi/" + route.uri.removePrefix("/api/")
         Encryption.EAPI -> (domain ?: API_DOMAIN) + "/eapi/" + route.uri.removePrefix("/api/")
+        Encryption.PLAIN -> (domain ?: WEB_DOMAIN) + route.uri
     }
     val response = apiClient.request(url) {
         method = HttpMethod.Post
