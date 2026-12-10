@@ -300,6 +300,26 @@ fun SettingsScreen(navController: NavHostController) {
             onClick = { navController.navigate(Screen.MultiSearch.route) }
         ),
         SettingItemData(
+            // 平台接口出问题时，把诊断日志复制出来就能定位字段或鉴权问题。
+            title = "复制诊断日志",
+            subtitle = "平台接口异常时用于排查",
+            imageVector = Search,
+            onClick = {
+                val log = com.rcmiku.ncmapi.utils.DebugLog.export()
+                val clipboard = context.getSystemService(
+                    android.content.Context.CLIPBOARD_SERVICE
+                ) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(
+                    android.content.ClipData.newPlainText("SonisleLog", log)
+                )
+                Toast.makeText(
+                    context,
+                    if (log.isBlank()) "暂无日志，请先打开一次收藏页" else "日志已复制",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        ),
+        SettingItemData(
             title = "2436136932",
             imageVector = UserRound,
             onClick = { uriHandler.openUri("https://github.com/2436136932") }

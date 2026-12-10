@@ -262,13 +262,29 @@ fun ExploreScreen(
                 }
 
                 tracks.isEmpty() -> item {
-                    Box(
-                        Modifier.fillMaxWidth().height(120.dp),
-                        contentAlignment = Alignment.Center,
+                    Column(
+                        Modifier.fillMaxWidth().padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Text(
                             text = stringResource(R.string.platform_no_tracks),
                             style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        // 空列表有两种可能：确实没收藏，或者接口返回了但字段没解析出来。
+                        // 把诊断信息显示出来，避免只能靠猜。
+                        Text(
+                            text = buildString {
+                                append("诊断：平台=")
+                                append(selected.displayName)
+                                append("，登录=")
+                                append(if (loggedIn) "是" else "否")
+                                if (feed == ExploreFeed.FAVORITES) {
+                                    append("，收藏接口返回空")
+                                }
+                            },
+                            style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

@@ -256,6 +256,11 @@ class QqMusicPlatform(
             )
             val req = body["req_1"]?.jsonObject
             val data = req?.get("data")?.jsonObject?.get("data")?.jsonObject
+            // 记录原始响应，便于在真机上定位字段问题（DebugLog 可在设置里导出）。
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "qq.favorites outer=${req?.get("code")} len=${body.toString().length} " +
+                    "keys=${data?.keys?.joinToString(",").orEmpty()}"
+            )
             // 外层 req_1.code 非 0 说明整个请求被拒（常见是未登录或参数不合规）。
             val outerCode = req?.get("code")?.jsonPrimitive?.intOrNull
             if (outerCode != null && outerCode != 0) {

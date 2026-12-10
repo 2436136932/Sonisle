@@ -24,6 +24,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
@@ -93,7 +94,10 @@ class BilibiliPlatform(
         runCatching {
             val body = requestJson("https://api.bilibili.com/x/web-interface/nav")
             val data = body["data"]?.jsonObject
-            val isLogin = data?.get("isLogin")?.jsonPrimitive?.contentOrNull == "true"
+            // isLogin 是 JSON 布尔值，contentOrNull 对它返回 null，
+            // 用 == "true" 比较会永远得到 false，登录态被误判为失效。
+            val isLogin = data?.get("isLogin")?.jsonPrimitive?.booleanOrNull == true ||
+                data?.get("isLogin")?.jsonPrimitive?.contentOrNull == "true"
             PlatformAccountState(
                 platform = id,
                 loggedIn = isLogin,
@@ -232,6 +236,9 @@ class BilibiliPlatform(
                 mapOf("up_mid" to mid),
             )
             val list = folders["data"]?.jsonObject?.get("list")?.jsonArray.orEmpty()
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "bili.favorites mid=$mid code=${folders["code"]} folders=${list.size}"
+            )
             if (list.isEmpty()) {
                 // 没有自建收藏夹时，B 站仍有一个默认收藏夹，尝试直接读。
                 return@runCatching playlistTracks("0", offset, limit).getOrThrow()
