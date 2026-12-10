@@ -219,6 +219,9 @@ private fun PlatformLoginWebView(
     val context = androidx.compose.ui.platform.LocalContext.current
     var webView: WebView? = null
     var status by remember { mutableStateOf("") }
+    // 防止 OAuth 回调重复上报同一个 code。
+    var codeSubmitted by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
 
     /**
      * 判断登录是否真正成功。
@@ -245,7 +248,15 @@ private fun PlatformLoginWebView(
     fun collectCookies(): Map<String, String> {
         val manager = CookieManager.getInstance()
         manager.flush()
-        val urls = platform.cookieHosts.flatMap { host -> listOf("https://$host", "https://www.$host") }
+        // 除了平台已知域名，也采集 WebView 当前所在页面的域名。
+        // QQ 的 OAuth 登录会经过 ptlogin2 / graph.qq.com 等多个域，
+        // 票据不一定落在最初配置的那几个 host 上。
+        val currentHost = runCatching {
+            android.net.Uri.parse(webView?.url.orEmpty()).host
+        }.getOrNull()
+        val hosts = platform.cookieHosts.toMutableSet()
+        if (!currentHost.isNullOrBlank()) hosts.add(currentHost)
+        val urls = hosts.flatMap { host -> listOf("https://$host", "https://www.$host") }
         return buildMap {
             urls.forEach { url ->
                 manager.getCookie(url)?.let { putAll(parseCookieString(it)) }
@@ -305,12 +316,35 @@ private fun PlatformLoginWebView(
                         )
                         webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                // 页面每次加载完都尝试检查一次，用户完成登录后即可点"完成"。
                                 val cookies = collectCookies()
                                 if (requiredCookiesPresent(cookies)) {
                                     PlatformManager.saveSession(platform, cookies)
                                     Toast.makeText(ctx, "登录成功", Toast.LENGTH_SHORT).show()
                                     onSuccess()
+                                    return
+                                }
+
+                                // QQ 的 OAuth 回调会把 code 带在 URL 上，但不会直接下发 qm_keyst。
+                                // 必须把这个 code 上报给 QQ 音乐，服务端才会回写登录票据。
+                                if (platform == PlatformId.QQ && url != null && !codeSubmitted) {
+                                    val code = android.net.Uri.parse(url)
+                                        .getQueryParameter("code")
+                                    if (!code.isNullOrBlank()) {
+                                        codeSubmitted = true
+                                        scope.launch {
+                                            val ok = withContext(Dispatchers.IO) {
+                                                com.rcmiku.ncmapi.platform.qq.QqLoginHelper
+                                                    .exchangeCodeForCookie(code)
+                                            }
+                                            if (ok) {
+                                                // 上报成功后让页面再请求一次，票据会落到 Cookie 里。
+                                                view?.loadUrl("https://y.qq.com/")
+                                            } else {
+                                                status = "QQ 登录凭证换取失败，请重试或改用扫码登录"
+                                                codeSubmitted = false
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -319,8 +353,15 @@ private fun PlatformLoginWebView(
                             domStorageEnabled = true
                             databaseEnabled = true
                             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+                            // QQ 登录会校验 UA，纯 WebView 标识可能被拒绝；
+                            // 去掉 "; wv" 让页面按普通浏览器处理。
                             userAgentString = settings.userAgentString.replace("; wv", "")
+                            useWideViewPort = true
+                            loadWithOverviewMode = true
                         }
+                        CookieManager.getInstance().setAcceptCookie(true)
+                        // OAuth 回调依赖 Cookie，跨域跳转时必须允许第三方 Cookie。
+                        CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         CookieManager.getInstance().setAcceptCookie(true)
                         CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                         webView = this
@@ -332,9 +373,27 @@ private fun PlatformLoginWebView(
     }
 }
 
-/** 各平台官方登录页。地址需与平台当前实际路由一致，404 会导致根本打不开。 */
+/**
+ * 各平台官方登录页。
+ *
+ * QQ 音乐不能用 y.qq.com 的 PC 页面：它依赖弹 QQ 客户端，手机 WebView 走不通。
+ * 正确做法是走 QQ 互联 OAuth，回调到 y.qq.com/portal/wx_redirect.html
+ * （这是 QQ 音乐网页版实际使用的回调地址，callback.html 是 404）。
+ * 登录成功后该页面会带上 code，需要再上报一次才会下发 qm_keyst。
+ */
 private fun loginUrl(platform: PlatformId): String = when (platform) {
     PlatformId.NETEASE -> "https://music.163.com/m/login"
-    PlatformId.QQ -> "https://y.qq.com/n/ryqq/login"
+    PlatformId.QQ ->
+        "https://graph.qq.com/oauth2.0/authorize" +
+            "?response_type=code" +
+            "&client_id=100497308" +
+            "&redirect_uri=" +
+            java.net.URLEncoder.encode(
+                "https://y.qq.com/portal/wx_redirect.html?login_type=1&surl=https%3A%2F%2Fy.qq.com%2F",
+                "UTF-8",
+            ) +
+            "&state=state" +
+            "&display=pc" +
+            "&scope=get_user_info%2Cget_app_friends"
     PlatformId.BILIBILI -> "https://passport.bilibili.com/login"
 }

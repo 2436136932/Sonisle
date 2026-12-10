@@ -13,8 +13,8 @@ enum class PlatformId(
     val cookieHosts: List<String>,
 ) {
     NETEASE("netease", "网易云音乐", listOf("music.163.com", "y.music.163.com")),
-    // QQ 音乐的登录态落在 qq.com 域下（uin / qm_keyst），y.qq.com 只放业务 Cookie。
-    QQ("qq", "QQ 音乐", listOf("y.qq.com", "qq.com", "ptlogin2.qq.com")),
+    // QQ 音乐登录经过 graph.qq.com -> xui.ptlogin2.qq.com，票据落在 qq.com 域下。
+    QQ("qq", "QQ 音乐", listOf("y.qq.com", "qq.com", "ptlogin2.qq.com", "graph.qq.com")),
     BILIBILI("bilibili", "哔哩哔哩", listOf("bilibili.com", "passport.bilibili.com")),
     ;
 
