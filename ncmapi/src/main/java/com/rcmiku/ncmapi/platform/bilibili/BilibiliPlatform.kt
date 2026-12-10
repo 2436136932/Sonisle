@@ -340,21 +340,26 @@ class BilibiliPlatform(
         runCatching {
             // 收藏夹条目用 folder:<id> 标识，取内容时剥掉前缀。
             val mediaId = playlistId.removePrefix("folder:")
+            val page = offset / limit + 1
             val body = requestJson(
                 "https://api.bilibili.com/x/v3/fav/resource/list",
                 mapOf(
                     "media_id" to mediaId,
-                    "pn" to (offset / limit + 1).toString(),
+                    "pn" to page.toString(),
                     "ps" to limit.toString(),
                     "platform" to "web",
                 ),
             )
-            body["data"]?.jsonObject?.get("medias")?.jsonArray.orEmpty()
+            val medias = body["data"]?.jsonObject?.get("medias")?.jsonArray.orEmpty()
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "bili.folder media=$mediaId pn=$page code=${body["code"]} medias=${medias.size}"
+            )
+            medias
                 .mapNotNull { element ->
                     val item = element as? JsonObject ?: return@mapNotNull null
                     val bvid = item["bvid"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                     PlatformTrack(
-                        platform = id,
+                        platform = this@BilibiliPlatform.id,
                         platformId = bvid,
                         name = item["title"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                         artists = item["upper"]?.jsonObject

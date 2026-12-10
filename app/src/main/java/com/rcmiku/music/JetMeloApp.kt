@@ -39,8 +39,28 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
     private val applicationScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     @androidx.annotation.OptIn(UnstableApi::class)
+    /**
+     * 把未捕获异常的堆栈写进 DebugLog。
+     *
+     * 真机上闪退时拿不到 logcat，只能靠这个把堆栈带出来，
+     * 在设置里「复制诊断日志」即可看到。
+     */
+    private fun installCrashLogger() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                com.rcmiku.ncmapi.utils.DebugLog.append(
+                    "CRASH thread=${thread.name}\n" +
+                        throwable.stackTraceToString().take(4000)
+                )
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        installCrashLogger()
         PlayerController.init(this)
         FileProvider.init(cacheDir.resolve("ncm"))
         SongListUtil.init(filesDir.resolve("playlist"))

@@ -140,16 +140,58 @@ fun ExploreScreen(
     /** 解析播放地址并开始播放。 */
     fun play(track: PlatformTrack) {
         scope.launch {
-            val source = withContext(Dispatchers.IO) {
-                PlatformManager.resolvePlayback(track, "exhigh")
-            }
-            pendingSource = track to source
-            if (source is PlaybackSource.Full) {
-                PlayerController.controller?.let { controller ->
-                    controller.setMediaItem(track.toMediaItem(source.url))
-                    controller.prepare()
-                    controller.play()
+            val source = runCatching {
+                withContext(Dispatchers.IO) {
+                    PlatformManager.resolvePlayback(track, "exhigh")
                 }
+            }.getOrNull()
+
+            when (source) {
+                // 能正常播放就直接播，不打断用户。
+                is PlaybackSource.Full -> {
+                    val controller = PlayerController.controller
+                    val playable = source.url.startsWith("http") ||
+                        source.url.startsWith("file") ||
+                        source.url.startsWith("content")
+                    if (controller == null) {
+                        pendingSource = track to PlaybackSource.Failed(
+                            message = "播放器尚未就绪，请稍后重试",
+                            platform = selected,
+                        )
+                    } else if (!playable) {
+                        // 地址不合法时不能交给播放器，否则会直接崩溃。
+                        pendingSource = track to PlaybackSource.Failed(
+                            message = "播放地址无效",
+                            platform = selected,
+                        )
+                    } else {
+                        runCatching {
+                            controller.setMediaItem(track.toMediaItem(source.url))
+                            controller.prepare()
+                            controller.play()
+                        }.onFailure {
+                            com.rcmiku.ncmapi.utils.DebugLog.append(
+                                "play failed track=${track.stableKey} ${it.stackTraceToString().take(800)}"
+                            )
+                            pendingSource = track to PlaybackSource.Failed(
+                                message = "播放失败：${it.message ?: "未知错误"}",
+                                platform = selected,
+                            )
+                        }
+                    }
+                }
+
+                // 只有播不了的时候才弹窗说明原因（会员、版权、试听）。
+                is PlaybackSource.Trial,
+                is PlaybackSource.Unavailable,
+                is PlaybackSource.Failed,
+                -> pendingSource = track to source
+
+                // 解析过程本身出错（例如网络或接口异常）。
+                null -> pendingSource = track to PlaybackSource.Failed(
+                    message = "无法获取播放地址，请检查登录状态或稍后重试",
+                    platform = selected,
+                )
             }
         }
     }
@@ -330,8 +372,9 @@ fun ExploreScreen(
                 }
 
                 else -> {
-                    // 收藏夹内部：显示返回入口和夹内音视频。
-                    folderTracks?.let { inner ->
+                    val inner = folderTracks
+                    if (inner != null) {
+                        // 已进入某个收藏夹：顶部返回，下面是夹内音视频。
                         item {
                             Row(
                                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
@@ -347,22 +390,37 @@ fun ExploreScreen(
                                 )
                             }
                         }
-                        items(inner, key = { it.stableKey }) { track ->
-                            Box(Modifier.padding(horizontal = 12.dp)) {
-                                PlatformTrackRow(track) { play(track) }
+                        if (inner.isEmpty()) {
+                            item {
+                                Box(
+                                    Modifier.fillMaxWidth().padding(24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "这个收藏夹是空的",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            items(inner, key = { it.stableKey }) { track ->
+                                Box(Modifier.padding(horizontal = 12.dp)) {
+                                    PlatformTrackRow(track) { play(track) }
+                                }
                             }
                         }
-                        return@LazyColumn
-                    }
-
-                    items(tracks, key = { it.stableKey }) { track ->
-                        Box(Modifier.padding(horizontal = 12.dp)) {
-                            PlatformTrackRow(track) {
-                                // B 站的收藏条目是收藏夹，点进去看内容；其余直接播放。
-                                if (track.extra["isFolder"] == "1") {
-                                    openFolder(track)
-                                } else {
-                                    play(track)
+                    } else {
+                        // 收藏夹 / 普通曲目列表。
+                        items(tracks, key = { it.stableKey }) { track ->
+                            Box(Modifier.padding(horizontal = 12.dp)) {
+                                PlatformTrackRow(track) {
+                                    // B 站的收藏条目是收藏夹，点进去看内容；其余直接播放。
+                                    if (track.extra["isFolder"] == "1") {
+                                        openFolder(track)
+                                    } else {
+                                        play(track)
+                                    }
                                 }
                             }
                         }

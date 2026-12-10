@@ -176,27 +176,32 @@ class QqMusicPlatform(
             val mediaMid = track.extra["mediaMid"] ?: mid
             val prefix = qualityPrefix(preferredQuality)
             val uin = sessions.get(id)["uin"].orEmpty().ifBlank { sessions.get(id)["wxuin"].orEmpty() }
-            // 票据通过 requestJson 里的 Cookie 头传递，这里只需 uin 参与签名。
+            // musicu 网关统一用 POST + JSON body；用 GET 拼 query 会拿不到 vkey。
             val body = requestJson(
                 "https://u.y.qq.com/cgi-bin/musicu.fcg",
-                mapOf(
-                    "format" to "json",
-                    "data" to """{"req":{"module":"vkey.GetVkeyServer","method":"CgiGetVkey","param":{"guid":"10000","songmid":["$mid"],"songtype":[0],"uin":"${uin.ifBlank { "0" }}","loginflag":1,"platform":"20","filename":["$prefix$mediaMid$mid.mp3"]}}}""",
-                ),
+                """{"comm":{"ct":24,"cv":0,"uin":"${uin.ifBlank { "0" }}"},"req":{"module":"vkey.GetVkeyServer","method":"CgiGetVkey","param":{"guid":"10000","songmid":["$mid"],"songtype":[0],"uin":"${uin.ifBlank { "0" }}","loginflag":1,"platform":"20","filename":["$prefix$mediaMid$mid.mp3"]}}}""",
+                isPost = true,
             )
             val data = body.path("req", "data")?.jsonObject
-            val url = data?.get("midurlinfo")?.jsonArray?.firstOrNull()
+            val purl = data?.get("midurlinfo")?.jsonArray?.firstOrNull()
                 ?.jsonObject?.get("purl")?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (url.isBlank()) {
+            if (purl.isBlank()) {
                 return@runCatching PlaybackSource.Unavailable(
                     reason = if (track.isVip) UnavailableReason.VIP_REQUIRED else UnavailableReason.COPYRIGHT,
                     message = if (track.isVip) "QQ 音乐会员歌曲，需要登录且有对应权益" else "QQ 音乐未返回可播放地址",
                     platform = id,
                 )
             }
+            // sip 可能为空，拼出空 scheme 的地址会让播放器直接崩溃。
             val sip = data?.get("sip")?.jsonArray?.firstOrNull()
                 ?.jsonPrimitive?.contentOrNull.orEmpty()
-            val fullUrl = if (url.startsWith("http")) url else sip + url
+            val fullUrl = if (purl.startsWith("http")) purl else "$sip$purl"
+            if (!fullUrl.startsWith("http")) {
+                return@runCatching PlaybackSource.Failed(
+                    message = "QQ 音乐返回的播放地址不完整",
+                    platform = id,
+                )
+            }
             PlaybackSource.Full(
                 url = fullUrl,
                 qualityLabel = qualityLabel(preferredQuality),
