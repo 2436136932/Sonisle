@@ -16,6 +16,7 @@ import io.ktor.client.engine.okhttp.OkHttp
 import io.ktor.client.plugins.HttpTimeout
 import io.ktor.client.plugins.defaultRequest
 import io.ktor.client.request.get
+import io.ktor.client.request.head
 import io.ktor.client.request.header
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
@@ -198,21 +199,35 @@ class BilibiliPlatform(
                     it.jsonObject["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L
                 }
             // 优先用 dash.audio 的 baseUrl；部分视频只有 durl（整段视频流）。
-            // backUrl 作为备用，主地址失效时可换。
+            // backupUrl 很关键：baseUrl 常指向 mcdn 节点，实测会返回 404，
+            // 而备用地址（bilivideo.com）才是可用的。
             val audioItem = body["data"]?.jsonObject?.get("dash")?.jsonObject
                 ?.get("audio")?.jsonArray
                 ?.maxByOrNull {
                     it.jsonObject["bandwidth"]?.jsonPrimitive?.longOrNull ?: 0L
                 }
-            val url = audioItem?.jsonObject?.get("baseUrl")?.jsonPrimitive?.contentOrNull
-                ?: audioItem?.jsonObject?.get("base_url")?.jsonPrimitive?.contentOrNull
+            val audioObj = audioItem?.jsonObject
+            val primary = audioObj?.get("baseUrl")?.jsonPrimitive?.contentOrNull
+                ?: audioObj?.get("base_url")?.jsonPrimitive?.contentOrNull
+            val backups = audioObj?.get("backupUrl")?.jsonArray
+                ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                ?: audioObj?.get("backup_url")?.jsonArray
+                    ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+                ?: emptyList()
+            val url = (listOfNotNull(primary) + backups)
+                .firstOrNull { it.isNotBlank() }
                 ?: durl?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            // baseUrl 指向的 mcdn 节点经常 404，逐个探测选出真正可用的地址。
+            val usable = pickPlayableUrl(listOfNotNull(primary) + backups)
+                ?: url
             com.rcmiku.ncmapi.utils.DebugLog.append(
                 "bili.play bvid=$bvid code=${body["code"]} " +
                     "dash=${audioItem != null} durl=${durl?.size ?: 0} " +
-                    "urlHost=${url?.substringAfter("://")?.substringBefore("/").orEmpty()}"
+                    "candidates=${(listOfNotNull(primary) + backups).size} " +
+                    "picked=${usable?.substringAfter("://")?.substringBefore("/").orEmpty()}"
             )
-            if (url.isNullOrBlank()) {
+            val url2 = usable
+            if (url2.isNullOrBlank()) {
                 return@runCatching PlaybackSource.Unavailable(
                     reason = UnavailableReason.COPYRIGHT,
                     message = "B 站未返回音频地址，可能需要登录或该视频无音轨",
@@ -220,11 +235,39 @@ class BilibiliPlatform(
                 )
             }
             PlaybackSource.Full(
-                url = url,
+                url = url2,
                 qualityLabel = "B 站音轨",
                 servedBy = id,
             )
         }
+    }
+
+    /**
+     * 从候选地址里挑一个真正能用的。
+     *
+     * B 站的 baseUrl 常指向 mcdn 节点，实测会返回 404，
+     * 而 backupUrl 里的 bilivideo.com 地址正常。逐个发 HEAD 探测，
+     * 全部失败时回退到第一个候选，交给播放器自行处理。
+     */
+    private suspend fun pickPlayableUrl(candidates: List<String>): String? {
+        val distinct = candidates.filter { it.isNotBlank() }.distinct()
+        if (distinct.isEmpty()) return null
+        for (candidate in distinct) {
+            val ok = runCatching {
+                val response = client.head(candidate) {
+                    header("Referer", "https://www.bilibili.com/")
+                    header("Origin", "https://www.bilibili.com")
+                    header(
+                        "User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    )
+                }
+                response.status.isSuccess()
+            }.getOrDefault(false)
+            if (ok) return candidate
+        }
+        return distinct.firstOrNull()
     }
 
     override suspend fun lyrics(track: PlatformTrack): Result<PlatformLyric> =
