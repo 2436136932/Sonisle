@@ -180,14 +180,49 @@ class BilibiliPlatform(
                     platform = id,
                 )
             }
-            // qn=30280 为 192K，需要登录；未登录只能拿到较低码率。
+            // 优先取 durl 整段流（fnval=0）。
+            //
+            // 不用 dash（fnval=16）的原因：dash 返回的是分片流，带 SegmentBase
+            // （Initialization 0-816、indexRange 817-2396），播放器必须支持分片索引
+            // 才能算出时长，否则一直停在 0:00 且容易崩。
+            // durl 是完整的 mp4 文件，直接可播，实测 642 秒、35MB、Content-Type video/mp4。
+            val progressive = requestJson(
+                "https://api.bilibili.com/x/player/playurl",
+                mapOf(
+                    "bvid" to bvid,
+                    "cid" to cid.toString(),
+                    "avid" to aid.toString(),
+                    "fnval" to "0",
+                    "fnver" to "0",
+                    "qn" to "64",
+                ),
+            )
+            val durlList = progressive["data"]?.jsonObject?.get("durl")?.jsonArray
+            val durlUrl = durlList?.firstOrNull()
+                ?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            if (!durlUrl.isNullOrBlank()) {
+                com.rcmiku.ncmapi.utils.DebugLog.append(
+                    "bili.play bvid=$bvid mode=durl size=${
+                        durlList.firstOrNull()?.jsonObject
+                            ?.get("size")?.jsonPrimitive?.longOrNull ?: 0
+                    }"
+                )
+                return@runCatching PlaybackSource.Full(
+                    url = durlUrl,
+                    qualityLabel = "B 站音轨",
+                    servedBy = id,
+                    mimeType = "video/mp4",
+                )
+            }
+
+            // 兜底：部分视频只有 dash，这时仍尝试取音频分片。
             val body = requestJson(
                 "https://api.bilibili.com/x/player/playurl",
                 mapOf(
                     "bvid" to bvid,
                     "cid" to cid.toString(),
                     "avid" to aid.toString(),
-                    "qn" to if (preferredQuality == "lossless" || preferredQuality == "hires") "30280" else "64",
+                    "qn" to "64",
                     "fnval" to "16",
                     "fourk" to "1",
                 ),

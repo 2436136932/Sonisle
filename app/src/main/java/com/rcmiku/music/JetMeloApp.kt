@@ -62,6 +62,14 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
         super.onCreate()
         // 日志必须先落盘，否则闪退时拿不到任何线索。
         com.rcmiku.ncmapi.utils.DebugLog.init(filesDir)
+        // 记录版本，便于确认报错来自哪一次构建。
+        runCatching {
+            val info = packageManager.getPackageInfo(packageName, 0)
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "=== app start v${info.versionName} (${info.longVersionCode}) " +
+                    "device=${android.os.Build.MODEL} android=${android.os.Build.VERSION.SDK_INT} ==="
+            )
+        }
         installCrashLogger()
         PlayerController.init(this)
         FileProvider.init(cacheDir.resolve("ncm"))
