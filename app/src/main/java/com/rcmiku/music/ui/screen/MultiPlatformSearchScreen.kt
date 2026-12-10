@@ -1,5 +1,6 @@
 package com.rcmiku.music.ui.screen
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -233,6 +234,8 @@ fun PlatformTrackRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            // 整行可点：只让右侧小图标可点会让用户以为"点了没反应"。
+            .clickable(onClick = onPlay)
             .padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

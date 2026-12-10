@@ -143,12 +143,24 @@ fun ExploreScreen(
 
     /** 解析播放地址并开始播放。 */
     fun play(track: PlatformTrack) {
+        // 立即给反馈，避免用户以为没点上。
+        Toast.makeText(context, "正在获取播放地址…", Toast.LENGTH_SHORT).show()
+        com.rcmiku.ncmapi.utils.DebugLog.append(
+            "ui.play enter platform=${track.platform.key} id=${track.platformId} name=${track.name}"
+        )
         scope.launch {
             val source = runCatching {
                 withContext(Dispatchers.IO) {
                     PlatformManager.resolvePlayback(track, "exhigh")
                 }
+            }.onFailure {
+                com.rcmiku.ncmapi.utils.DebugLog.append(
+                    "ui.play resolve threw ${it.stackTraceToString().take(900)}"
+                )
             }.getOrNull()
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "ui.play resolved=${source?.javaClass?.simpleName}"
+            )
 
             when (source) {
                 // 能正常播放就直接播，不打断用户。

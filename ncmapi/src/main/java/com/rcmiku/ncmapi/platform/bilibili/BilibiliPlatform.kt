@@ -211,7 +211,10 @@ class BilibiliPlatform(
                     url = durlUrl,
                     qualityLabel = "B 站音轨",
                     servedBy = id,
-                    mimeType = "video/mp4",
+                    // 不指定 MIME：durl 是 video/mp4 容器，而本应用只有音频渲染器。
+                    // 显式声明视频类型可能让播放器找不到匹配的渲染器而不出声；
+                    // 交给播放器嗅探容器（读取 ftyp）更稳。
+                    mimeType = "",
                 )
             }
 
