@@ -147,14 +147,15 @@ class PlaybackService : MediaSessionService() {
                 val resolvingDataSourceFactory: ResolvingDataSource.Factory = ResolvingDataSource.Factory(
                     DefaultHttpDataSource.Factory()
                         .setAllowCrossProtocolRedirects(true)
-                        // B 站和 QQ 的音频 CDN 都校验来源页，
-                        // 不带 Referer 会被拒绝（B 站尤其严格）。
+                        // B 站和 QQ 的音频 CDN 都校验来源页和 UA。
+                        // 实测：桌面 UA + Referer 返回 206；
+                        // 移动 UA 或缺少 Referer 都会被拒（403）。
                         .setDefaultRequestProperties(
                             mapOf(
                                 "Referer" to "https://www.bilibili.com/",
                                 "User-Agent" to
-                                    "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 " +
-                                    "(KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36",
+                                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                                    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
                             )
                         )
                 ) { dataSpec ->
