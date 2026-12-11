@@ -1,4 +1,5 @@
 import com.android.build.gradle.tasks.PackageAndroidArtifact
+import groovy.json.JsonSlurper
 import java.util.Properties
 
 plugins {
@@ -10,6 +11,17 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.protobuf)
 }
+
+/**
+ * 版本号只有一处来源：仓库根目录的 version.json。
+ *
+ * Android 与 Windows 便携版必须同版本发布，
+ * 两边各写一遍迟早会不一致，所以统一从这里读。
+ */
+val appVersion = JsonSlurper()
+    .parseText(rootProject.file("version.json").readText()) as Map<*, *>
+val appVersionCode = (appVersion["versionCode"] as Number).toInt()
+val appVersionName = appVersion["versionName"] as String
 
 val localProperties = Properties().apply {
     val localPropertiesFile = rootProject.file("local.properties")
@@ -30,8 +42,8 @@ android {
         applicationId = "com.sonisle.music"
         minSdk = 26
         targetSdk = 35
-        versionCode = 39
-        versionName = "3.8.4"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

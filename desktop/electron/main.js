@@ -1,0 +1,193 @@
+// Sonisle 便携版主进程。
+//
+// 结构：本进程负责窗口与生命周期，网页与接口层由 desktop/web 里的
+// server.js 提供，用 ELECTRON_RUN_AS_NODE 起在子进程里，
+// 这样不必额外打包一份 Node。
+const { app, BrowserWindow, dialog, shell } = require('electron')
+const { spawn } = require('node:child_process')
+const net = require('node:net')
+const fs = require('node:fs')
+const http = require('node:http')
+const path = require('node:path')
+
+const isPackaged = app.isPackaged
+
+// 取到的上游网页所在目录。打包后放在 resources/web。
+const webDir = isPackaged
+  ? path.join(process.resourcesPath, 'web')
+  : path.join(__dirname, '..', 'web')
+
+/**
+ * 便携版的数据目录。
+ *
+ * portable 目标会把程序解到临时目录再运行，此时 process.execPath 指向 temp，
+ * 用它算目录会让数据每次散落在不同临时路径。electron-builder 会把
+ * PORTABLE_EXECUTABLE_DIR 设为用户实际存放 exe 的目录，优先用它。
+ */
+function resolveDataDir() {
+  const portableDir = process.env.PORTABLE_EXECUTABLE_DIR
+  const candidates = []
+  if (portableDir) candidates.push(path.join(portableDir, 'data'))
+  // 开发运行（未打包）时用仓库内的目录，避免污染用户的 AppData。
+  if (!isPackaged) candidates.push(path.join(__dirname, '..', '.devdata'))
+  candidates.push(path.join(app.getPath('userData')))
+
+  for (const dir of candidates) {
+    try {
+      fs.mkdirSync(dir, { recursive: true })
+      // 真正写一次，确认目录可写（放在 Program Files 时会被拒）。
+      const probe = path.join(dir, '.write-probe')
+      fs.writeFileSync(probe, 'ok')
+      fs.unlinkSync(probe)
+      return dir
+    } catch {
+      // 换下一个候选
+    }
+  }
+  // 全部失败时退回临时目录，至少能启动。
+  const fallback = path.join(app.getPath('temp'), 'Sonisle')
+  fs.mkdirSync(fallback, { recursive: true })
+  return fallback
+}
+
+function findFreePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address()
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+function waitForHealth(port, timeoutMs = 30000) {
+  const deadline = Date.now() + timeoutMs
+  return new Promise((resolve, reject) => {
+    const tick = () => {
+      const req = http.get(
+        { host: '127.0.0.1', port, path: '/api/health', timeout: 2000 },
+        (res) => {
+          res.resume()
+          if (res.statusCode && res.statusCode < 500) return resolve()
+          retry()
+        }
+      )
+      req.on('timeout', () => { req.destroy(); retry() })
+      req.on('error', retry)
+    }
+    const retry = () => {
+      if (Date.now() > deadline) return reject(new Error('内置服务启动超时'))
+      setTimeout(tick, 300)
+    }
+    tick()
+  })
+}
+
+let serverProcess = null
+let mainWindow = null
+let quitting = false
+
+function startServer(port, dataDir) {
+  const serverEntry = path.join(webDir, 'server.js')
+  if (!fs.existsSync(serverEntry)) {
+    throw new Error(`找不到内置服务: ${serverEntry}`)
+  }
+  serverProcess = spawn(process.execPath, [serverEntry], {
+    cwd: webDir,
+    env: {
+      ...process.env,
+      // 让 Electron 以纯 Node 身份运行这个脚本，复用自带运行时。
+      ELECTRON_RUN_AS_NODE: '1',
+      PORT: String(port),
+      HOST: '127.0.0.1',
+      DATA_DIR: dataDir,
+      NODE_ENV: 'production',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+
+  serverProcess.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`))
+  serverProcess.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
+  serverProcess.on('exit', (code) => {
+    serverProcess = null
+    if (quitting) return
+    dialog.showErrorBox('Sonisle 内置服务已退出', `退出码: ${code}`)
+    app.quit()
+  })
+}
+
+function stopServer() {
+  if (!serverProcess) return
+  try {
+    serverProcess.kill()
+  } catch {
+    // 已退出
+  }
+  serverProcess = null
+}
+
+async function createWindow(port, dataDir) {
+  mainWindow = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 960,
+    minHeight: 640,
+    backgroundColor: '#141821',
+    title: 'Sonisle',
+    autoHideMenuBar: true,
+    webPreferences: {
+      // 页面只与本地服务通信，不需要任何 Node 能力。
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  })
+
+  mainWindow.on('closed', () => { mainWindow = null })
+
+  // 外链一律交给系统浏览器，不在应用内开新窗口。
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  await mainWindow.loadURL(`http://127.0.0.1:${port}/`)
+  mainWindow.webContents.on('did-fail-load', () => {
+    dialog.showErrorBox('页面加载失败', `无法连接内置服务（端口 ${port}）`)
+  })
+
+  console.log(`[main] 数据目录: ${dataDir}`)
+  return mainWindow
+}
+
+const gotLock = app.requestSingleInstanceLock()
+if (!gotLock) {
+  // 已在运行：让已有窗口获焦即可，不再开第二个服务。
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+
+  app.whenReady().then(async () => {
+    try {
+      const dataDir = resolveDataDir()
+      const port = await findFreePort()
+      startServer(port, dataDir)
+      await waitForHealth(port)
+      await createWindow(port, dataDir)
+    } catch (err) {
+      dialog.showErrorBox('Sonisle 启动失败', String(err && err.message ? err.message : err))
+      app.quit()
+    }
+  })
+
+  app.on('before-quit', () => { quitting = true; stopServer() })
+  app.on('window-all-closed', () => { app.quit() })
+  app.on('will-quit', stopServer)
+}

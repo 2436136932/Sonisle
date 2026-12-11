@@ -1,0 +1,41 @@
+appId: com.sonisle.desktop
+productName: Sonisle
+asar: true
+
+directories:
+  output: dist
+  buildResources: build
+
+afterPack: scripts/after-pack.mjs
+
+# 网页与接口层通过 extraResources 落到 resources/web：
+# 子进程要按真实路径读取 server.js，asar 是只读虚拟文件系统，子进程读不到。
+files:
+  - electron/**
+  - package.json
+
+extraResources:
+  - from: web
+    to: web
+    filter:
+      - "**/*"
+      - "!**/.git/**"
+      - "!**/docs/**"
+
+win:
+  target:
+    - target: portable
+      arch:
+        - x64
+  icon: build/icon.ico
+  # 内置的签名/资源编辑步骤会解出 winCodeSign（含 macOS 符号链接），
+  # 在没有创建符号链接权限的账户上会失败。
+  # 图标与版本信息改由 afterPack 钩子直接调用 rcedit 完成。
+  signAndEditExecutable: false
+
+portable:
+  artifactName: Sonisle-${version}.exe
+  # 解到固定子目录，避免临时目录里留下多个副本。
+  unpackDirName: Sonisle-${version}
+
+compression: normal

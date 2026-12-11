@@ -200,3 +200,27 @@ Sonisle-3.9.0.exe.sha256   ← 新增
 3. **数据目录**：`<exe 目录>\data`，不可写时回退 `%LOCALAPPDATA%`
 4. **更新资产名**：`Sonisle-<ver>.exe`，与 APK 同一 Release
 5. **不追求等价项**：Material You 动态取色（Windows 无对应概念，用主题种子色代替）
+
+---
+
+## 进度
+
+| 阶段 | 状态 | 说明 |
+| --- | --- | --- |
+| P0 版本源头统一 | ✅ 完成 | `version.json` 驱动 Android `versionCode`/`versionName`；`tools/set_version.ps1` 改版本 |
+| P1 Electron 骨架 | ✅ 完成 | 内置服务随机端口、健康检查、单实例、便携数据目录 |
+| P2 缺口补齐 | 待开始 | 歌词偏移、离线库、缓存管理、SMTC、诊断日志 |
+| P3 应用内更新 | 待开始 | 检查、下载、SHA-256 校验、退出后替换 |
+| P4 打包与发布 | 部分完成 | 便携单文件已产出（74.8 MB），图标与版本信息已写入；CI 与发布脚本待做 |
+| P5 验收 | 待开始 | |
+
+### 打包遇到的环境问题（已解决，需在 CI 记录）
+
+electron-builder 默认的 `signAndEditExecutable` 会解压 `winCodeSign` 工具包，
+其中包含 macOS 符号链接，在没有「创建符号链接」权限的 Windows 账户上解压失败。
+
+处理方式：
+
+- 关闭该步骤（`win.signAndEditExecutable: false`）
+- 用 `afterPack` 钩子直接调用独立的 `rcedit-x64.exe` 写图标与版本信息
+- rcedit 从 electron-builder 已缓存的 winCodeSign 包中**只抽取该文件**，避开符号链接
