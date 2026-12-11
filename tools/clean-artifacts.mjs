@@ -27,10 +27,14 @@ const distRoot = join(root, 'dist')
 const distDesktop = join(root, 'desktop', 'dist')
 
 // 判断某个文件名是否属于"安装包/校验文件"，且是否是最新那一版。
+// 同时识别历史遗留的形态：安装版 Setup.exe、NSIS 中间产物、blockmap。
 function classify(name) {
-  const m = /^Sonisle-(\d+\.\d+\.\d+)\.(apk|exe)(\.sha256)?$/.exec(name)
-  if (!m) return null
-  return { version: m[1], kind: m[2], isSha: Boolean(m[3]), current: m[1] === version }
+  const pkg = /^Sonisle-(\d+\.\d+\.\d+)(-Setup)?\.(apk|exe)(\.sha256|\.blockmap)?$/.exec(name)
+  if (pkg) return { version: pkg[1], current: pkg[1] === version }
+  // 这些只在构建目录里出现，一律视为可删
+  if (/^sonisle-desktop-.*\.nsis\.7z$/.test(name)) return { version: '0.0.0', current: false }
+  if (/^__uninstaller-.*\.exe$/.test(name)) return { version: '0.0.0', current: false }
+  return null
 }
 
 function prune(dir, label) {
@@ -78,16 +82,30 @@ function publish(source, targetName) {
 prune(distRoot, 'dist')
 // 便携版把数据写在 exe 同目录，从 dist 里试运行一次就会留下 data/。
 // 那是运行痕迹不是产物，一并清掉；下次运行会重新生成。
-{
-  const p = join(distRoot, 'data')
+for (const trace of ['data', 'Sonisle-app']) {
+  const p = join(distRoot, trace)
   if (existsSync(p)) {
     rmSync(p, { recursive: true, force: true })
-    console.log('[clean] dist: 移除运行痕迹 data')
+    console.log(`[clean] dist: 移除运行痕迹 ${trace}`)
   }
 }
 // 2. 清掉桌面端输出目录里的旧安装包与中间件
 prune(distDesktop, 'desktop/dist')
-for (const junk of ['win-unpacked', 'builder-debug.yml', 'builder-effective-config.yaml', 'data']) {
+// 安装版已不再产出；历史构建可能留下 Setup.exe / blockmap / NSIS 中间产物。
+if (existsSync(distDesktop)) {
+  for (const name of readdirSync(distDesktop)) {
+    if (/(^Sonisle-.*-Setup\.exe(\.blockmap)?$)|(\.nsis\.7z$)|(^__uninstaller-)/.test(name)) {
+      rmSync(join(distDesktop, name), { recursive: true, force: true })
+      console.log(`[clean] desktop/dist: 移除安装版残留 ${name}`)
+    }
+  }
+}
+for (const junk of [
+  'win-unpacked',
+  'builder-debug.yml',
+  'builder-effective-config.yaml',
+  'data',
+]) {
   const p = join(distDesktop, junk)
   if (existsSync(p)) {
     rmSync(p, { recursive: true, force: true })

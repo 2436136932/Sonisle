@@ -23,8 +23,13 @@ extraResources:
       - "!**/docs/**"
 
 win:
+  # 只产出解包目录（win-unpacked）。
+  # 最终的便携 exe 由 scripts/make-portable.mjs 合成：它把解包目录打进载荷，
+  # 配上一个自己写的引导器——首次解压到同级 Sonisle-app\，之后直接启动。
+  # electron-builder 自带的 portable 目标做不到"解压一次复用"：它每次运行
+  # 都解到临时目录再删掉，实测首启 13-14 秒且没有界面，用户会以为没打开。
   target:
-    - target: portable
+    - target: dir
       arch:
         - x64
   icon: build/icon.ico
@@ -33,9 +38,6 @@ win:
   # 图标与版本信息改由 afterPack 钩子直接调用 rcedit 完成。
   signAndEditExecutable: false
 
-portable:
-  artifactName: Sonisle-${version}.exe
-  # 解到固定子目录，避免临时目录里留下多个副本。
-  unpackDirName: Sonisle-${version}
+# 便携版的命名与行为由 scripts/make-portable.mjs 决定，这里不再配置 portable/nsis。
 
 compression: normal

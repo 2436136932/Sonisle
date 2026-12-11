@@ -29,6 +29,21 @@ Sonisle 是一个完全用 Kotlin + Jetpack Compose 编写的网易云音乐第�
 
 - **Android**：Kotlin + Jetpack Compose + Media3，直接连接网易云接口，无需自建服务
 - **Windows**：Electron 外壳 + 本地 Node 服务（`desktop/web`），便携版免安装，数据与日志写在 exe 同目录
+
+#### Windows 便携版怎么用
+
+下载后放在任意可写目录，双击即可。第一次运行会把应用本体解压到 exe 同级的 `Sonisle-app\`，
+期间会显示一个进度窗，约十几秒；之后每次启动约 1 秒。
+
+```
+Sonisle-<版本>.exe      双击这个
+Sonisle-app\           首次运行后自动生成（应用本体，约 274 MB）
+data\                  账号、设置、日志
+```
+
+- **卸载**：删掉整个文件夹即可，不写注册表、不装服务
+- **升级**：把新 exe 放进同一目录，首次运行会按版本号自动替换 `Sonisle-app\`
+- 单独把 exe 移到别处，会在新位置重新解压一次
 - 两端共用同一套换源与搜索逻辑，都能跨平台换源播放
 
 ### 关于 Web 仓库

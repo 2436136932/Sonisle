@@ -6,5 +6,9 @@ dist/
 # 运行时自动准备的工具，不进版本库（打包时按需从缓存抽取）
 build/tools/
 
+# 合成便携版时的中间产物
+build/payload.zip
+build/launcher/AssemblyInfo.generated.cs
+
 # 网页层修订记录，由 scripts/prepare-web.mjs 生成
 web-revision.json
