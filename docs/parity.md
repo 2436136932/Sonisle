@@ -70,8 +70,8 @@
 | ArtistScreen 歌手 | 歌手 | 🟡 |
 | CloudSongScreen 云盘 | — | ❌ |
 | ProgramRadioScreen 电台 | — | ❌ |
-| RecordScreen 听歌排行 | — | ❌ |
-| OfflineScreen 离线 | — | ❌ |
+| RecordScreen 听歌排行 | 听歌记录页 | ✅ 最近一周 / 所有时间 |
+| OfflineScreen 离线 | — | ⏸ 用户暂不需要，延后 |
 | LibraryScreen 音乐库 | — | ❌ 无独立"库"页 |
 | LoginScreen / PlatformAccountsScreen | 登录弹窗 | 🟡 形态不同，能力覆盖 |
 | SettingsScreen 设置 | 设置 | ❌ 见下节 |
@@ -115,8 +115,8 @@
 | 换源提示 + 换版本 | ✅ | ✅ |
 | 音质透明（实际来源/码率/试听） | ✅ | ✅ |
 | **睡眠定时** | ✅ `PlayerState.isSleepTimerSet` | ✅ 15/30/60 分钟与"播完当前歌曲" |
-| 分享 | ✅ | ❌ |
-| 添加到歌单 | ✅ | 🟡 需确认 |
+| 分享 | ✅ | ✅ 复制链接（按平台生成） |
+| 添加到歌单 | ✅ | ✅ 网易云歌单；QQ/B 站如实拒绝 |
 | 系统媒体控件 | MediaSession（Android） | 🟡 Chromium MediaSession 可能已接入 Windows SMTC，**待实测** |
 | 后台播放 | 前台服务 | ➖ 桌面无需 |
 
