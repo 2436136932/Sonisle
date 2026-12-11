@@ -95,6 +95,7 @@ import com.rcmiku.music.update.openUpdatePage
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.ui.theme.AppThemeSeed
 import com.rcmiku.music.playback.AudioCache
+import com.rcmiku.music.utils.CacheCleaner
 import com.rcmiku.music.utils.getItemShape
 import com.rcmiku.music.utils.rememberEnumPreference
 import com.rcmiku.music.utils.rememberPreference
@@ -124,6 +125,9 @@ fun SettingsScreen(navController: NavHostController) {
         AudioCache.DEFAULT_MAX_SIZE_BYTES,
     )
     var audioCacheSpace by remember { mutableStateOf(0L) }
+    var totalCacheSpace by remember { mutableStateOf(0L) }
+    var showClearCacheDialog by remember { mutableStateOf(false) }
+    var clearingCache by remember { mutableStateOf(false) }
 
     var showQualityDialog by remember { mutableStateOf(false) }
     var showThemeSeedDialog by remember { mutableStateOf(false) }
@@ -165,6 +169,8 @@ fun SettingsScreen(navController: NavHostController) {
         audioCacheSpace = withContext(Dispatchers.IO) {
             AudioCache.cacheSpace(context.applicationContext)
         }
+        // 顺带刷新总占用（音频 + 图片），清理项要显示这个数。
+        totalCacheSpace = CacheCleaner.totalSize(context.applicationContext)
     }
 
     LaunchedEffect(Unit) {
@@ -224,6 +230,19 @@ fun SettingsScreen(navController: NavHostController) {
             imageVector = AudioLines,
             onClick = {
                 showCacheDialog = true
+                coroutineScope.launch { refreshCacheSpace() }
+            },
+        ),
+        SettingItemData(
+            title = "清理缓存",
+            subtitle = when {
+                clearingCache -> "正在清理…"
+                totalCacheSpace <= 0L -> "当前没有可清理的缓存"
+                else -> "音频与图片缓存共占用 ${formatCacheSize(totalCacheSpace)}"
+            },
+            imageVector = AudioLines,
+            onClick = {
+                showClearCacheDialog = true
                 coroutineScope.launch { refreshCacheSpace() }
             },
         ),
@@ -465,6 +484,31 @@ fun SettingsScreen(navController: NavHostController) {
                 }
             },
             onDismiss = { showCacheDialog = false },
+        )
+    }
+
+    if (showClearCacheDialog) {
+        Dialog(
+            dialogTitle = "清理缓存",
+            dialogText = if (totalCacheSpace <= 0L) {
+                "当前没有可清理的缓存。"
+            } else {
+                "将清除 ${formatCacheSize(totalCacheSpace)} 的音频与图片缓存。\n" +
+                    "已下载的歌曲和所有设置不受影响；\n" +
+                    "正在播放的歌曲可能需要重新缓冲。"
+            },
+            onConfirmation = {
+                showClearCacheDialog = false
+                if (totalCacheSpace > 0L) {
+                    clearingCache = true
+                    coroutineScope.launch {
+                        CacheCleaner.clearAll(context.applicationContext)
+                        refreshCacheSpace()
+                        clearingCache = false
+                    }
+                }
+            },
+            onDismissRequest = { showClearCacheDialog = false },
         )
     }
 
