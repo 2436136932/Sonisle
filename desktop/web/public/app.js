@@ -45,6 +45,8 @@
     lyricIndex: -1,
     // 歌词时间轴偏移（毫秒），正值让歌词整体延后；按曲目分别保存
     lyricOffsetMs: 0,
+    // 与安卓端对应的用户设置，持久化在本地服务端（data/settings.json）。
+    settings: { cacheLimit: 400, autoSkip: false },
     // 睡眠定时：off / duration（按分钟）/ song（播完当前歌曲）
     sleepMode: 'off',
     sleepEndsAt: 0,
@@ -945,6 +947,16 @@
     }
 
     paintSubstitute();
+
+    // 自动跳过：开关打开时直接切下一首，不弹窗打断。
+    // 但要设上限，否则整张歌单全挂时会疯狂空转；单曲循环也不跳，否则原地打转。
+    if (state.settings.autoSkip && state.queue.length > 1 && state.repeat !== 'one' && state.failStreak < 5) {
+      state.failStreak += 1;
+      toast('已跳过无法播放的曲目');
+      next(true);
+      return;
+    }
+    state.failStreak = 0;
     showSourceDialog(song, meta, kind);
   }
 
@@ -1154,13 +1166,46 @@
   // ---- 添加歌单 / 分享 ---------------------------------------------------
   // 歌单属于网易云账号，其他平台的曲目没有对应的歌单体系，只能如实拒绝。
 
+  // 设置的读取与写回。数值合法性由服务端把关，这里只做展示。
+  async function loadUserSettings() {
+    const s = await api('/api/settings').catch(() => null);
+    if (s && s.ok) {
+      state.settings.cacheLimit = s.cacheLimit;
+      state.settings.autoSkip = s.autoSkip;
+    }
+  }
+
+  async function updateUserSettings(patch) {
+    const s = await api('/api/settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...state.settings, ...patch }),
+    }).catch(() => null);
+    if (s && s.ok) {
+      state.settings.cacheLimit = s.cacheLimit;
+      state.settings.autoSkip = s.autoSkip;
+    }
+    return s;
+  }
+
   // 设置（对应安卓端 SettingsScreen）：版本、缓存、目录与关于。
   async function renderSettings() {
     const desktop = Boolean(window.sonisleHost);
-    const [health, cacheInfo] = await Promise.all([
+    await loadUserSettings();
+    const [health, cacheInfo, cfg] = await Promise.all([
       api('/api/health').catch(() => ({})),
       api('/api/cache').catch(() => ({})),
+      api('/api/settings').catch(() => ({})),
     ]);
+    const limits = (cfg && cfg.limits) || [100, 200, 400, 800, 1600];
+    const limitOptions = limits
+      .map(
+        (n) =>
+          '<option value="' + n + '"' +
+          (n === state.settings.cacheLimit ? ' selected' : '') +
+          '>' + n + ' 条</option>'
+      )
+      .join('');
     const version = (health && health.version) || '未知';
     const info =
       '内存缓存 ' +
@@ -1179,6 +1224,16 @@
         esc(info) +
         '</span></div>' +
         '<button class="pill" data-act="clear-cache">清理缓存</button></div>' +
+        '<div class="set-row"><div class="set-main"><b>缓存上限</b>' +
+        '<span>超出后自动淘汰最旧的条目</span></div>' +
+        '<select class="set-select" data-act="cache-limit">' +
+        limitOptions +
+        '</select></div>' +
+        '<div class="set-row"><div class="set-main"><b>无法播放时自动跳过</b>' +
+        '<span>关闭后弹出换源窗口，由你决定</span></div>' +
+        '<button class="pill" data-act="toggle-autoskip">' +
+        (state.settings.autoSkip ? '已开启' : '已关闭') +
+        '</button></div>' +
         (desktop
           ? '<div class="set-row"><div class="set-main"><b>目录</b><span>数据与日志都写在 exe 同目录</span></div>' +
             '<div class="set-actions">' +
@@ -2508,6 +2563,17 @@
         if (a === 'like') { e.stopPropagation(); await toggleLike(act.dataset.id); return; }
         // 设置页
         if (a === 'check-update') { e.stopPropagation(); await checkUpdateNow(); return; }
+        if (a === 'toggle-autoskip') {
+          e.stopPropagation();
+          const s = await updateUserSettings({ autoSkip: !state.settings.autoSkip });
+          if (!s || !s.ok) {
+            toast('设置保存失败');
+            return;
+          }
+          act.textContent = state.settings.autoSkip ? '已开启' : '已关闭';
+          toast(state.settings.autoSkip ? '已开启自动跳过' : '已关闭自动跳过');
+          return;
+        }
         if (a === 'clear-cache') { e.stopPropagation(); await clearAllCache(); return; }
         if (a === 'open-data') {
           e.stopPropagation();
@@ -2745,6 +2811,8 @@
     }
     paintSleepButton();
     initDesktopInfo();
+    // 播放前就要知道 autoSkip，所以启动即加载，不能等打开设置页。
+    loadUserSettings();
 
     // 歌曲操作菜单：添加到歌单 / 分享
     const npMore = $('#npMore');
@@ -2766,6 +2834,24 @@
         if (!songMenu.hidden) songMenu.hidden = true;
       });
     }
+    // 缓存上限用下拉框，走 change 而不是 click。
+    document.addEventListener('change', async (e) => {
+      const sel = e.target.closest ? e.target.closest('select[data-act="cache-limit"]') : null;
+      if (!sel) return;
+      const s = await updateUserSettings({ cacheLimit: Number(sel.value) });
+      if (!s || !s.ok) {
+        toast('设置保存失败');
+        return;
+      }
+      // 上限变化会立刻裁剪已有缓存，直接把新数字显示出来。
+      const el = $('#setCacheInfo');
+      if (el) {
+        el.textContent =
+          '内存缓存 ' + ((s.responses) || 0) + ' 项 · 播放地址 ' + ((s.streams) || 0) + ' 项';
+      }
+      toast('缓存上限已设为 ' + state.settings.cacheLimit + ' 条');
+    });
+
     const pickList = $('#pickList');
     if (pickList) {
       pickList.addEventListener('click', (e) => {

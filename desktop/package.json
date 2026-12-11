@@ -1,7 +1,7 @@
 {
   "name": "sonisle-desktop",
   "private": true,
-  "version": "3.9.1",
+  "version": "3.9.2",
   "description": "Sonisle 便携版：一个应用同时用网易云音乐、QQ 音乐、哔哩哔哩",
   "author": "2436136932",
   "license": "GPL-3.0",
@@ -16,5 +16,5 @@
     "electron": "^33.2.0",
     "electron-builder": "^25.1.8"
   },
-  "buildNumber": 41
+  "buildNumber": 42
 }

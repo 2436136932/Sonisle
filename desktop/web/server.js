@@ -170,7 +170,69 @@ async function readJsonBody(req) {
 /* ------------------------------------------------------------------ */
 
 const cache = new Map();
-const CACHE_MAX = 400;
+
+/* ------------------------------------------------------------------ */
+/* user settings                                                       */
+/* ------------------------------------------------------------------ */
+
+const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+// 与安卓端对应的两个可调项：缓存条目上限、无法播放时是否自动跳过。
+const DEFAULT_SETTINGS = { cacheLimit: 400, autoSkip: false };
+const CACHE_LIMIT_CHOICES = [100, 200, 400, 800, 1600];
+
+let settings = { ...DEFAULT_SETTINGS };
+
+function loadSettings() {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      // 去掉可能的 BOM，外部工具写出的 JSON 常带它。
+      const raw = fs.readFileSync(SETTINGS_FILE, 'utf8').replace(/^\uFEFF/, '');
+      const parsed = JSON.parse(raw);
+      settings = { ...DEFAULT_SETTINGS, ...parsed };
+    }
+  } catch {
+    settings = { ...DEFAULT_SETTINGS };
+  }
+  if (!CACHE_LIMIT_CHOICES.includes(settings.cacheLimit)) {
+    settings.cacheLimit = DEFAULT_SETTINGS.cacheLimit;
+  }
+  settings.autoSkip = Boolean(settings.autoSkip);
+  return settings;
+}
+
+function saveSettings(next) {
+  settings = {
+    cacheLimit: CACHE_LIMIT_CHOICES.includes(next.cacheLimit)
+      ? next.cacheLimit
+      : settings.cacheLimit,
+    autoSkip: Boolean(next.autoSkip),
+  };
+  try {
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+  } catch {
+    /* 写盘失败不影响本次会话内生效 */
+  }
+  // 上限调小之后，已有缓存要立刻裁掉，否则设置看起来没生效。
+  trimCache();
+  return settings;
+}
+
+/** 按当前上限裁掉最旧的条目。 */
+function trimCache() {
+  while (cache.size > settings.cacheLimit) {
+    const oldest = cache.keys().next().value;
+    if (oldest === undefined) break;
+    cache.delete(oldest);
+  }
+  while (streamCache.size > settings.cacheLimit) {
+    const oldest = streamCache.keys().next().value;
+    if (oldest === undefined) break;
+    streamCache.delete(oldest);
+  }
+}
+
+// 注意：这里不能加载设置。trimCache 会同时裁 streamCache，
+// 而 streamCache 在下方才声明，此刻调用会撞上 TDZ。加载放在它之后。
 
 function cacheGet(key) {
   const hit = cache.get(key);
@@ -183,9 +245,11 @@ function cacheGet(key) {
 }
 
 function cacheSet(key, value, ttlMs) {
-  if (cache.size >= CACHE_MAX) {
+  // 上限来自用户设置，不再是写死的常量。
+  while (cache.size >= settings.cacheLimit) {
     const oldest = cache.keys().next().value;
-    if (oldest !== undefined) cache.delete(oldest);
+    if (oldest === undefined) break;
+    cache.delete(oldest);
   }
   cache.set(key, { value, expires: Date.now() + ttlMs });
 }
@@ -259,11 +323,15 @@ const streamCache = new Map();
 
 function cacheStream(key, value) {
   streamCache.set(key, { value, expires: Date.now() + 5 * 60 * 1000 });
-  if (streamCache.size > 400) {
+  while (streamCache.size > settings.cacheLimit) {
     const oldest = streamCache.keys().next().value;
-    if (oldest !== undefined) streamCache.delete(oldest);
+    if (oldest === undefined) break;
+    streamCache.delete(oldest);
   }
 }
+
+// 设置必须在两处缓存都声明之后再加载：trimCache 会同时裁剪它们。
+loadSettings();
 
 async function resolveNeteaseStream(id, level) {
   const json = await ncm('/song/url/v1', { id, level });
@@ -977,6 +1045,23 @@ async function handleApi(req, res, url) {
       };
       cacheSet(key, payload, 30 * 60 * 1000);
       return sendJson(res, 200, payload);
+    }
+
+    case '/settings': {
+      if (method === 'POST') {
+        const body = await readJsonBody(req);
+        const next = saveSettings({
+          cacheLimit: Number(body && body.cacheLimit) || settings.cacheLimit,
+          autoSkip: body && body.autoSkip,
+        });
+        return sendJson(res, 200, { ok: true, ...next, ...cacheStats() });
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        ...settings,
+        limits: CACHE_LIMIT_CHOICES,
+        ...cacheStats(),
+      });
     }
 
     case '/cache': {

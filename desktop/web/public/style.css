@@ -1280,6 +1280,17 @@ input[type="range"].volume { width: 84px; flex: none; }
 .set-row .set-main span { font-size: 12px; color: var(--text-dim); }
 .set-row .set-actions { display: flex; gap: 8px; margin-left: auto; }
 .set-row > .pill { margin-left: auto; flex: none; }
+.set-row .set-select {
+  margin-left: auto;
+  flex: none;
+  padding: 6px 10px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-2);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
 
 /* 侧边栏底部：版本号与诊断日志入口（诊断仅在桌面端显示） */
 .side-footer {
