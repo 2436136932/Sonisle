@@ -3,8 +3,9 @@
 // 结构：本进程负责窗口与生命周期，网页与接口层由 desktop/web 里的
 // server.js 提供，用 ELECTRON_RUN_AS_NODE 起在子进程里，
 // 这样不必额外打包一份 Node。
-const { app, BrowserWindow, dialog, shell } = require('electron')
+const { app, BrowserWindow, dialog, shell, ipcMain } = require('electron')
 const { spawn } = require('node:child_process')
+const { scheduleSwap } = require('./update-swap.js')
 const net = require('node:net')
 const fs = require('node:fs')
 const http = require('node:http')
@@ -88,6 +89,76 @@ function waitForHealth(port, timeoutMs = 30000) {
 let serverProcess = null
 let mainWindow = null
 let quitting = false
+let logStream = null
+let logDir = null
+// 退出时要用它定位待替换的更新文件。
+let lastDataDir = null
+
+const LOG_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * 诊断日志落盘。
+ *
+ * 闪退或播放失败时用户只能口述现象，日志是唯一可核对的证据。
+ * 超过上限时截断，避免长期运行把磁盘写满。
+ */
+function initLogging(dataDir) {
+  try {
+    logDir = path.join(dataDir, 'logs')
+    fs.mkdirSync(logDir, { recursive: true })
+    const file = path.join(logDir, 'sonisle-desktop.log')
+    if (fs.existsSync(file) && fs.statSync(file).size > LOG_MAX_BYTES) {
+      fs.renameSync(file, file + '.old')
+    }
+    logStream = fs.createWriteStream(file, { flags: 'a' })
+    writeLog('=== session start ===')
+    writeLog(`version=${app.getVersion()} packaged=${isPackaged}`)
+    writeLog(`dataDir=${dataDir}`)
+    writeLog(`exe=${process.execPath}`)
+    writeLog(`portableDir=${process.env.PORTABLE_EXECUTABLE_DIR || '(none)'}`)
+  } catch {
+    logStream = null
+  }
+}
+
+function writeLog(line) {
+  if (!logStream) return
+  try {
+    logStream.write(`${new Date().toISOString()} ${line}\n`)
+  } catch {
+    /* 日志失败不能影响主流程 */
+  }
+}
+
+function registerIpc() {
+  ipcMain.handle('open-log-folder', async () => {
+    if (!logDir) return { ok: false, error: '日志目录不可用' }
+    const err = await shell.openPath(logDir)
+    return err ? { ok: false, error: err } : { ok: true, path: logDir }
+  })
+  ipcMain.handle('app-version', () => app.getVersion())
+}
+
+/**
+ * 退出时替换正在运行的 exe。
+ *
+ * Windows 不允许覆盖运行中的程序，所以下载好的新版本先放在 updates/，
+ * 这里起一个极小的批处理，等本进程退出后再覆盖并重新启动。
+ */
+function scheduleUpdateOnExit() {
+  try {
+    // 便携版跑在临时目录里，真正要替换的是用户存放的那份 exe。
+    const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
+    scheduleSwap({
+      dataDir: lastDataDir,
+      target,
+      pid: process.pid,
+      log: writeLog,
+    })
+  } catch (err) {
+    writeLog(`update schedule failed: ${err && err.message}`)
+  }
+}
 
 function startServer(port, dataDir) {
   const serverEntry = path.join(webDir, 'server.js')
@@ -103,13 +174,23 @@ function startServer(port, dataDir) {
       PORT: String(port),
       HOST: '127.0.0.1',
       DATA_DIR: dataDir,
+      // 让界面与 /api/health 报出的版本与手机端一致。
+      APP_VERSION: app.getVersion(),
       NODE_ENV: 'production',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
 
-  serverProcess.stdout.on('data', (d) => process.stdout.write(`[server] ${d}`))
-  serverProcess.stderr.on('data', (d) => process.stderr.write(`[server] ${d}`))
+  serverProcess.stdout.on('data', (d) => {
+    const text = String(d).trimEnd()
+    process.stdout.write(`[server] ${text}\n`)
+    writeLog(`[server] ${text}`)
+  })
+  serverProcess.stderr.on('data', (d) => {
+    const text = String(d).trimEnd()
+    process.stderr.write(`[server] ${text}\n`)
+    writeLog(`[server:err] ${text}`)
+  })
   serverProcess.on('exit', (code) => {
     serverProcess = null
     if (quitting) return
@@ -142,10 +223,34 @@ async function createWindow(port, dataDir) {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      // 只通过 preload 暴露打开日志目录与取版本两个能力。
+      preload: path.join(__dirname, 'preload.js'),
     },
   })
 
   mainWindow.on('closed', () => { mainWindow = null })
+
+  // 渲染进程的报错同样要落盘，否则前端异常在日志里看不到。
+  // Electron 各版本的事件参数形态不同（旧版是多个位置参数，新版是 details 对象），
+  // 两种都兼容，避免升级后日志悄悄失效。
+  mainWindow.webContents.on('console-message', (...args) => {
+    const details = args[1]
+    if (details && typeof details === 'object') {
+      if ((details.level ?? 0) >= 2) {
+        writeLog(
+          `[renderer:${details.level}] ${details.message} (${details.sourceId}:${details.lineNumber})`
+        )
+      }
+      return
+    }
+    const [, level, message, line, sourceId] = args
+    if (typeof level === 'number' && level >= 2) {
+      writeLog(`[renderer:${level}] ${message} (${sourceId}:${line})`)
+    }
+  })
+  mainWindow.webContents.on('render-process-gone', (_e, details) => {
+    writeLog(`[renderer gone] reason=${details.reason} exitCode=${details.exitCode}`)
+  })
 
   // 外链一律交给系统浏览器，不在应用内开新窗口。
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -177,6 +282,9 @@ if (!gotLock) {
   app.whenReady().then(async () => {
     try {
       const dataDir = resolveDataDir()
+      lastDataDir = dataDir
+      initLogging(dataDir)
+      registerIpc()
       const port = await findFreePort()
       startServer(port, dataDir)
       await waitForHealth(port)
@@ -187,7 +295,13 @@ if (!gotLock) {
     }
   })
 
-  app.on('before-quit', () => { quitting = true; stopServer() })
+  app.on('before-quit', () => {
+    quitting = true
+    // 退出前安排替换已下载的新版本，避免覆盖正在运行的 exe。
+    scheduleUpdateOnExit()
+    writeLog('=== session end ===')
+    stopServer()
+  })
   app.on('window-all-closed', () => { app.quit() })
   app.on('will-quit', stopServer)
 }
