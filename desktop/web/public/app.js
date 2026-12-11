@@ -196,6 +196,7 @@
         case 'albums': await renderAlbums(); break;
         case 'cloud': await renderCloud(); break;
         case 'radio': await renderRadio(r.id || r.params.get('id') || ''); break;
+        case 'settings': await renderSettings(); break;
         case 'library': await renderLibrary(); break;
         case 'biliFolder': await renderBiliFolder(r.id, r.params.get('name') || '收藏夹'); break;
         default: await renderDiscover();
@@ -1152,6 +1153,81 @@
 
   // ---- 添加歌单 / 分享 ---------------------------------------------------
   // 歌单属于网易云账号，其他平台的曲目没有对应的歌单体系，只能如实拒绝。
+
+  // 设置（对应安卓端 SettingsScreen）：版本、缓存、目录与关于。
+  async function renderSettings() {
+    const desktop = Boolean(window.sonisleHost);
+    const [health, cacheInfo] = await Promise.all([
+      api('/api/health').catch(() => ({})),
+      api('/api/cache').catch(() => ({})),
+    ]);
+    const version = (health && health.version) || '未知';
+    const info =
+      '内存缓存 ' +
+      ((cacheInfo && cacheInfo.responses) || 0) +
+      ' 项 · 播放地址 ' +
+      ((cacheInfo && cacheInfo.streams) || 0) +
+      ' 项';
+    setHtml(
+      '<div class="section"><div class="section-head"><h2>设置</h2></div>' +
+        '<div class="set-list">' +
+        '<div class="set-row"><div class="set-main"><b>版本</b><span>Sonisle ' +
+        esc(version) +
+        '</span></div>' +
+        '<button class="pill" data-act="check-update">检查更新</button></div>' +
+        '<div class="set-row"><div class="set-main"><b>缓存</b><span id="setCacheInfo">' +
+        esc(info) +
+        '</span></div>' +
+        '<button class="pill" data-act="clear-cache">清理缓存</button></div>' +
+        (desktop
+          ? '<div class="set-row"><div class="set-main"><b>目录</b><span>数据与日志都写在 exe 同目录</span></div>' +
+            '<div class="set-actions">' +
+            '<button class="pill" data-act="open-data">打开数据目录</button>' +
+            '<button class="pill" data-act="open-log">打开日志目录</button>' +
+            '</div></div>'
+          : '') +
+        '<div class="set-row"><div class="set-main"><b>关于</b><span>非官方客户端，仅供个人使用</span></div>' +
+        '<div class="set-actions">' +
+        '<a class="pill" href="https://github.com/2436136932/Sonisle" target="_blank" rel="noreferrer">源码</a>' +
+        '<a class="pill" href="https://github.com/2436136932/Sonisle/issues" target="_blank" rel="noreferrer">反馈</a>' +
+        '</div></div>' +
+        '</div></div>'
+    );
+  }
+
+  async function checkUpdateNow() {
+    const info = await api('/api/update').catch(() => null);
+    if (!info || !info.ok) {
+      toast('检查更新失败：网络不可用');
+      return;
+    }
+    if (!info.outdated) {
+      toast('已是最新版本 ' + info.current);
+      return;
+    }
+    state.updateInfo = info;
+    showUpdateBar(info);
+    toast(info.hasUpdate ? '发现新版本 ' + info.latest : info.latest + ' 未提供桌面安装包');
+  }
+
+  async function clearAllCache() {
+    const res = await api('/api/cache/clear', { method: 'POST' }).catch(() => null);
+    // 桌面端另有 Chromium 的磁盘缓存，单独清一次。
+    if (window.sonisleHost && window.sonisleHost.clearBrowserCache) {
+      await window.sonisleHost.clearBrowserCache().catch(() => null);
+    }
+    if (!res || !res.ok) {
+      toast('清理失败');
+      return;
+    }
+    const again = await api('/api/cache').catch(() => ({}));
+    const el = $('#setCacheInfo');
+    if (el) {
+      el.textContent =
+        '内存缓存 ' + ((again && again.responses) || 0) + ' 项 · 播放地址 ' + ((again && again.streams) || 0) + ' 项';
+    }
+    toast('已清理缓存');
+  }
 
   // 收藏的专辑（对应安卓端 AlbumSublistScreen）
   async function renderAlbums() {
@@ -2430,6 +2506,19 @@
           return;
         }
         if (a === 'like') { e.stopPropagation(); await toggleLike(act.dataset.id); return; }
+        // 设置页
+        if (a === 'check-update') { e.stopPropagation(); await checkUpdateNow(); return; }
+        if (a === 'clear-cache') { e.stopPropagation(); await clearAllCache(); return; }
+        if (a === 'open-data') {
+          e.stopPropagation();
+          if (window.sonisleHost) await window.sonisleHost.openDataFolder();
+          return;
+        }
+        if (a === 'open-log') {
+          e.stopPropagation();
+          if (window.sonisleHost) await window.sonisleHost.openLogFolder();
+          return;
+        }
         if (a === 'download') {
           e.stopPropagation();
           const s = songs[Number(act.dataset.index)];

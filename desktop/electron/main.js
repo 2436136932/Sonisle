@@ -3,7 +3,7 @@
 // 结构：本进程负责窗口与生命周期，网页与接口层由 desktop/web 里的
 // server.js 提供，用 ELECTRON_RUN_AS_NODE 起在子进程里，
 // 这样不必额外打包一份 Node。
-const { app, BrowserWindow, dialog, shell, ipcMain } = require('electron')
+const { app, BrowserWindow, dialog, shell, ipcMain, session } = require('electron')
 const { spawn } = require('node:child_process')
 const { scheduleSwap } = require('./update-swap.js')
 const net = require('node:net')
@@ -137,6 +137,25 @@ function registerIpc() {
     return err ? { ok: false, error: err } : { ok: true, path: logDir }
   })
   ipcMain.handle('app-version', () => app.getVersion())
+
+  ipcMain.handle('open-data-folder', async () => {
+    if (!lastDataDir) return { ok: false, error: '数据目录不可用' }
+    const err = await shell.openPath(lastDataDir)
+    return err ? { ok: false, error: err } : { ok: true, path: lastDataDir }
+  })
+
+  ipcMain.handle('clear-browser-cache', async () => {
+    // 清 Chromium 的磁盘缓存（封面图、页面资源）。登录态在 cookie/storage 里，
+    // clearCache 不会动它们，因此不会把用户登出。
+    try {
+      await session.defaultSession.clearCache()
+      writeLog('browser cache cleared')
+      return { ok: true }
+    } catch (err) {
+      writeLog(`clear cache failed: ${err && err.message}`)
+      return { ok: false, error: String((err && err.message) || err) }
+    }
+  })
 }
 
 /**

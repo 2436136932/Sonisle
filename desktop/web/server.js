@@ -200,6 +200,14 @@ function cacheClear(key) {
   cache.delete(key);
 }
 
+/** 缓存现状，供设置页显示。只报告内存里的两处缓存，不含磁盘。 */
+function cacheStats() {
+  return {
+    responses: cache.size,
+    streams: streamCache.size,
+  };
+}
+
 /* ------------------------------------------------------------------ */
 /* song normalisation                                                  */
 /* ------------------------------------------------------------------ */
@@ -969,6 +977,19 @@ async function handleApi(req, res, url) {
       };
       cacheSet(key, payload, 30 * 60 * 1000);
       return sendJson(res, 200, payload);
+    }
+
+    case '/cache': {
+      // 设置页要显示"现在缓存了多少"，只报内存里可清的那两处。
+      return sendJson(res, 200, { ok: true, ...cacheStats() });
+    }
+
+    case '/cache/clear': {
+      if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only' });
+      const before = cacheStats();
+      cache.clear();
+      streamCache.clear();
+      return sendJson(res, 200, { ok: true, cleared: before, ...cacheStats() });
     }
 
     case '/album/sublist': {
