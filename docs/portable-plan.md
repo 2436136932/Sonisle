@@ -209,7 +209,7 @@ Sonisle-3.9.0.exe.sha256   ← 新增
 | --- | --- | --- |
 | P0 版本源头统一 | ✅ 完成 | `version.json` 驱动 Android `versionCode`/`versionName`；`tools/set_version.ps1` 改版本 |
 | P1 Electron 骨架 | ✅ 完成 | 内置服务随机端口、健康检查、单实例、便携数据目录 |
-| P2 缺口补齐 | 待开始 | 歌词偏移、离线库、缓存管理、SMTC、诊断日志 |
+| P2 缺口补齐 | 进行中 | ✅ 歌词偏移（已合入 web）；待做：离线库、缓存管理、SMTC、诊断日志 |
 | P3 应用内更新 | 待开始 | 检查、下载、SHA-256 校验、退出后替换 |
 | P4 打包与发布 | 部分完成 | 便携单文件已产出（74.8 MB），图标与版本信息已写入；CI 与发布脚本待做 |
 | P5 验收 | 待开始 | |
@@ -224,3 +224,20 @@ electron-builder 默认的 `signAndEditExecutable` 会解压 `winCodeSign` 工�
 - 关闭该步骤（`win.signAndEditExecutable: false`）
 - 用 `afterPack` 钩子直接调用独立的 `rcedit-x64.exe` 写图标与版本信息
 - rcedit 从 electron-builder 已缓存的 winCodeSign 包中**只抽取该文件**，避开符号链接
+
+### 已验证的运行事实
+
+在 Windows 上实测便携包：
+
+- 启动后拉起 5 个进程，内置服务监听随机端口（本次 55568）
+- `GET /api/health` 返回 `version=3.8.4`，与手机端一致
+- 页面与 `app.js` 均包含歌词偏移控件与逻辑
+- 数据目录落在 exe 旁的 `data/`（`cookie.json`、`device.json`）
+
+### 待优化：冷启动约 20 秒
+
+portable 目标每次运行都要把约 71 MB 解压到 `%TEMP%\Sonisle-<版本>`，
+因此冷启动约 20 秒。后续可选方案：
+
+1. 改用 NSIS 安装版（安装一次，启动快），便携包仍保留供免安装场景
+2. 或提供 `win-unpacked` 目录版 zip，直接运行解压后的 exe
