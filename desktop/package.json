@@ -10,7 +10,8 @@
     "prepare:web": "node scripts/prepare-web.mjs",
     "sync:version": "node scripts/sync-version.mjs",
     "start": "node scripts/sync-version.mjs && electron .",
-    "dist": "node scripts/sync-version.mjs && electron-builder --win portable"
+    "dist": "node scripts/sync-version.mjs && electron-builder --win portable && node ../tools/clean-artifacts.mjs",
+    "clean": "node ../tools/clean-artifacts.mjs"
   },
   "devDependencies": {
     "electron": "^33.2.0",

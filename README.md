@@ -149,6 +149,27 @@ RELEASE_KEY_PASSWORD=你的密码
 ./gradlew :app:assembleRelease
 ```
 
+### 产物目录约定
+
+安装包统一放在仓库根的 `dist/`，**只保留当前版本的安装包**：
+
+```
+dist/
+  Sonisle-<版本>.apk  (+ .sha256)
+  Sonisle-<版本>.exe  (+ .sha256)
+```
+
+每发一版都会多一个带版本号的文件，堆久了就分不清哪个是最新的，所以构建后会自动清理。
+桌面端 `pnpm run dist` 已把清理接进流程；单独执行用 `pnpm run clean`，
+或直接跑：
+
+```bash
+node tools/clean-artifacts.mjs
+```
+
+它会做三件事：删掉旧版本安装包、删除 `desktop/dist` 里的构建中间件（`win-unpacked` 等，
+随时可重建）、把最新产物复制到 `dist/` 并生成 SHA-256 校验文件。
+
 产物位于 `app/build/outputs/apk/`。
 
 ### 项目结构
