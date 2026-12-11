@@ -6,5 +6,5 @@ dist/
 # 运行时自动准备的工具，不进版本库（打包时按需从缓存抽取）
 build/tools/
 
-# 网页层修订记录，由 scripts/verify-web.mjs 生成
+# 网页层修订记录，由 scripts/prepare-web.mjs 生成
 web-revision.json
