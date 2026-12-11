@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -75,6 +76,12 @@ import kotlinx.coroutines.withContext
 /** 发现页的两栏内容。 */
 private enum class ExploreFeed { HOT, FAVORITES }
 
+/** 「我喜欢」单页条数。收藏可能上千首，必须分页取。 */
+private const val FAVORITE_PAGE = 50
+
+/** 收藏夹单页条数。B 站该接口超过 40 会直接报 -400。 */
+private const val FOLDER_PAGE = 40
+
 /**
  * 发现页。
  *
@@ -116,39 +123,103 @@ fun ExploreScreen(
     // 进入某个收藏夹后的曲目列表；为空表示停留在收藏夹列表。
     var folderTracks by remember { mutableStateOf<List<PlatformTrack>?>(null) }
     var folderTitle by remember { mutableStateOf("") }
+    var folderId by remember { mutableStateOf("") }
+    // 分页：收藏可能远超一页，必须能继续加载，否则只显示前 50 首。
+    var loadingMore by remember { mutableStateOf(false) }
+    var endReached by remember { mutableStateOf(false) }
 
     suspend fun load() {
         loading = true
         error = null
         tracks = emptyList()
         folderTracks = null
+        endReached = false
         val result = withContext(Dispatchers.IO) {
             loggedIn = PlatformManager.platform(selected)?.isLoggedIn() == true
             when (feed) {
-                ExploreFeed.HOT -> PlatformManager.hotTracks(selected, 0, 50)
-                ExploreFeed.FAVORITES -> PlatformManager.favorites(selected, 0, 50)
+                ExploreFeed.HOT -> PlatformManager.hotTracks(selected, 0, FAVORITE_PAGE)
+                ExploreFeed.FAVORITES -> PlatformManager.favorites(selected, 0, FAVORITE_PAGE)
             }
         }
         result.fold(
-            onSuccess = { tracks = it },
+            onSuccess = {
+                tracks = it
+                // 不满一页说明已经到底；热门榜固定一页，不做续页。
+                endReached = feed == ExploreFeed.HOT || it.size < FAVORITE_PAGE
+            },
             onFailure = { error = it.message ?: "加载失败" },
         )
         loading = false
     }
 
+    /** 追加下一页。收藏夹与「我喜欢」各自用不同的单页上限。 */
+    fun loadMore() {
+        if (loadingMore || endReached || loading) return
+        val currentFolder = folderTracks
+        scope.launch {
+            loadingMore = true
+            if (currentFolder == null) {
+                val result = withContext(Dispatchers.IO) {
+                    PlatformManager.favorites(selected, tracks.size, FAVORITE_PAGE)
+                }
+                result.onSuccess { more ->
+                    // 接口偶尔会重复返回已有序目，按 stableKey 去重。
+                    // 注意先取旧长度再赋值，否则「没有新增」的判断会永远为真。
+                    val before = tracks.size
+                    val merged = tracks + more.filter { m -> tracks.none { it.stableKey == m.stableKey } }
+                    tracks = merged
+                    endReached = more.size < FAVORITE_PAGE || merged.size == before
+                }.onFailure {
+                    // 失败时停止自动续页，否则底部会一直转圈。
+                    com.rcmiku.ncmapi.utils.DebugLog.append(
+                        "favorites loadMore failed: ${it.message}"
+                    )
+                    endReached = true
+                }
+            } else {
+                val result = withContext(Dispatchers.IO) {
+                    PlatformManager.playlistTracks(
+                        selected,
+                        folderId,
+                        currentFolder.size,
+                        FOLDER_PAGE,
+                    )
+                }
+                result.onSuccess { more ->
+                    val before = currentFolder.size
+                    val merged = currentFolder +
+                        more.filter { m -> currentFolder.none { it.stableKey == m.stableKey } }
+                    folderTracks = merged
+                    endReached = more.size < FOLDER_PAGE || merged.size == before
+                }.onFailure {
+                    com.rcmiku.ncmapi.utils.DebugLog.append(
+                        "folder loadMore failed: ${it.message}"
+                    )
+                    endReached = true
+                }
+            }
+            loadingMore = false
+        }
+    }
+
     /** 进入某个收藏夹，读取其中的音视频。 */
     fun openFolder(track: PlatformTrack) {
-        val folderId = track.extra["folderId"] ?: track.platformId.removePrefix("folder:")
+        val id = track.extra["folderId"] ?: track.platformId.removePrefix("folder:")
+        folderId = id
         folderTitle = track.name
+        endReached = false
         scope.launch {
             loading = true
             error = null
             val result = withContext(Dispatchers.IO) {
                 // B 站收藏夹单页上限 40，其余平台没有这个限制。
-                PlatformManager.playlistTracks(selected, folderId, 0, 40)
+                PlatformManager.playlistTracks(selected, id, 0, FOLDER_PAGE)
             }
             result.fold(
-                onSuccess = { folderTracks = it },
+                onSuccess = {
+                    folderTracks = it
+                    endReached = it.size < FOLDER_PAGE
+                },
                 onFailure = { error = it.message ?: "收藏夹读取失败" },
             )
             loading = false
@@ -488,7 +559,12 @@ fun ExploreScreen(
                                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                TextButton(onClick = { folderTracks = null }) {
+                                TextButton(onClick = {
+                                    folderTracks = null
+                                    // 回到外层列表时重算是否还有下一页，
+                                    // 否则会沿用收藏夹的判定结果而提前停止续页。
+                                    endReached = tracks.size < FAVORITE_PAGE
+                                }) {
                                     Text("← ${stringResource(R.string.platform_favorites)}")
                                 }
                                 Text(
@@ -517,6 +593,13 @@ fun ExploreScreen(
                                     PlatformTrackRow(track) { play(track) }
                                 }
                             }
+                            // 收藏夹可能超过一页，滚到底自动续页。
+                            if (!endReached) {
+                                item {
+                                    LaunchedEffect(inner.size) { loadMore() }
+                                    LoadMoreRow()
+                                }
+                            }
                         }
                     } else {
                         // 收藏夹 / 普通曲目列表。
@@ -530,6 +613,13 @@ fun ExploreScreen(
                                         play(track)
                                     }
                                 }
+                            }
+                        }
+                        // 「我喜欢」可能上千首，滚到底自动续页。
+                        if (!endReached && tracks.isNotEmpty()) {
+                            item {
+                                LaunchedEffect(tracks.size) { loadMore() }
+                                LoadMoreRow()
                             }
                         }
                     }
@@ -602,6 +692,26 @@ fun ExploreScreen(
             confirmButton = {
                 TextButton(onClick = { showSubstituteSheet = false }) { Text("关闭") }
             },
+        )
+    }
+}
+
+/** 列表底部的续页指示，滚到它就会触发加载。 */
+@Composable
+private fun LoadMoreRow() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 16.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = "正在加载更多…",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }
