@@ -1,0 +1,22 @@
+[Unit]
+Description=Sonisle Web (multi-platform music browser client)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/sonisle-web
+ExecStart=/usr/bin/node /opt/sonisle-web/server.js
+Environment=NODE_ENV=production
+Environment=PORT=8091
+Environment=HOST=0.0.0.0
+# 需要给网易云换出口 IP 时打开下面这行（或写到 /opt/sonisle-web/data/proxy.txt）
+# Environment=NCM_PROXY=http://user:pass@127.0.0.1:7890
+Restart=always
+RestartSec=3
+StandardOutput=append:/var/log/sonisle-web.log
+StandardError=append:/var/log/sonisle-web.log
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

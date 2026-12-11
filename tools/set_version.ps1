@@ -1,10 +1,12 @@
-#!/usr/bin/env pwsh
-# 修改版本号。写入仓库根目录的 version.json，Android 与桌面端都从这里读。
+# Update the shared version file read by both the Android and desktop builds.
 #
-# 用法：
-#   ./tools/set_version.ps1 -Name 3.9.0 -Code 40
-#   ./tools/set_version.ps1 -Name 3.9.0          # 只改名字，code 自动 +1
-#   ./tools/set_version.ps1 -Show                # 只打印当前版本
+# Messages are ASCII on purpose: this file was previously stored as UTF-8
+# without BOM containing Chinese text, and PowerShell parsed it as ANSI,
+# which broke every string literal in the script.
+#
+#   .\tools\set_version.ps1 -Name 3.9.0 -Code 40
+#   .\tools\set_version.ps1 -Show
+[CmdletBinding()]
 param(
     [string]$Name,
     [int]$Code = 0,
@@ -12,31 +14,33 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-$root = Split-Path -Parent $PSScriptRoot
-$file = Join-Path $root 'version.json'
+$file = Join-Path (Split-Path -Parent $PSScriptRoot) 'version.json'
 
-if (-not (Test-Path $file)) { throw "找不到 $file" }
-$current = Get-Content $file -Raw | ConvertFrom-Json
-
-if ($Show -or [string]::IsNullOrWhiteSpace($Name)) {
-    "versionName = $($current.versionName)"
-    "versionCode = $($current.versionCode)"
+if ($Show -or -not $Name) {
+    if (Test-Path $file) { Get-Content -Raw $file } else { Write-Error "missing $file" }
     return
 }
 
-# 严格三段式，发布 tag 依赖这个格式。
 if ($Name -notmatch '^\d+\.\d+\.\d+$') {
-    throw "版本号必须是 x.y.z（收到 '$Name'）"
+    throw "version must look like 1.2.3, got: $Name"
+}
+if ($PSBoundParameters.ContainsKey('Code') -and $Code -lt 1) {
+    throw "code must be a positive integer"
 }
 
-$nextCode = if ($Code -gt 0) { $Code } else { [int]$current.versionCode + 1 }
-
-$json = [ordered]@{
-    versionCode = $nextCode
-    versionName = $Name
+$current = $null
+if (Test-Path $file) {
+    $current = Get-Content -Raw $file | ConvertFrom-Json
 }
-$text = ($json | ConvertTo-Json) -replace "`r`n", "`n"
-# 无 BOM 的 UTF-8，Gradle 与 Node 都能直接读。
+
+$nextCode = $Code
+if (-not $PSBoundParameters.ContainsKey('Code')) {
+    $nextCode = if ($current) { [int]$current.versionCode + 1 } else { 1 }
+}
+
+$json = [ordered]@{ versionCode = $nextCode; versionName = $Name } | ConvertTo-Json
+$text = ($json -replace "`r`n", "`n")
+
+# UTF-8 without BOM: both Gradle and Node read it directly.
 [IO.File]::WriteAllText($file, $text + "`n", [Text.UTF8Encoding]::new($false))
-
-"已更新: versionName = $Name, versionCode = $nextCode"
+Write-Output "updated: versionName=$Name versionCode=$nextCode"

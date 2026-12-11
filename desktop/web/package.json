@@ -1,0 +1,16 @@
+{
+  "name": "sonisle-web",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Sonisle 网页版：网易云音乐浏览器客户端（复用 Sonisle 的 weapi/eapi 接口层）",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "qrcode": "^1.5.4"
+  }
+}

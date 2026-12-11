@@ -1,0 +1,36 @@
+# 反向代理示例：把 80/443 转给 8091
+#
+# 注意两点：
+#   1. 音频走 /api/stream，需要透传 Range 请求头，否则不能拖动进度；
+#   2. 单曲可能是无损，响应体较大，建议放宽超时与缓冲。
+
+server {
+    listen 80;
+    server_name music.example.com;
+
+    # 建议直接上 HTTPS（certbot 或云厂商证书），此处省略
+    client_max_body_size 4m;
+
+    location / {
+        proxy_pass         http://127.0.0.1:8091;
+        proxy_http_version 1.1;
+        proxy_set_header   Host              $host;
+        proxy_set_header   X-Real-IP         $remote_addr;
+        proxy_set_header   X-Forwarded-For   $proxy_add_x_forwarded_for;
+        proxy_set_header   X-Forwarded-Proto $scheme;
+
+        # 音频流：透传 Range，关闭缓冲，拉长超时
+        proxy_set_header   Range             $http_range;
+        proxy_set_header   If-Range          $http_if_range;
+        proxy_buffering    off;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # 封面图可以缓存久一点
+    location /api/img {
+        proxy_pass         http://127.0.0.1:8091;
+        proxy_set_header   Host $host;
+        expires            7d;
+    }
+}
