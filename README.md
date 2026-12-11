@@ -11,7 +11,7 @@
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](./LICENSE)
 [![Min SDK](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3ddc84.svg)](https://developer.android.com)
 
-[下载 APK](https://github.com/2436136932/Sonisle/releases/latest) · [更新日志](https://github.com/2436136932/Sonisle/releases) · [问题反馈](https://github.com/2436136932/Sonisle/issues)
+[下载 APK](https://github.com/2436136932/Sonisle/releases/latest) · [更新日志](https://github.com/2436136932/Sonisle/releases) · [问题反馈](https://github.com/2436136932/Sonisle/issues) · [Web 端](https://github.com/2436136932/Sonisle-web)
 
 </div>
 
@@ -22,6 +22,8 @@
 Sonisle 是一个完全用 Kotlin + Jetpack Compose 编写的网易云音乐第三方客户端。界面遵循 Material 3 设计语言，支持动态取色，播放、歌词、搜索、账号等能力由 App 直连网易云接口完成，**无需另外部署 Node.js API 服务**。
 
 > Sonisle 是非官方客户端。
+
+同一项目的 Web 端在 [Sonisle-web](https://github.com/2436136932/Sonisle-web)。
 
 ## 功能特性
 
