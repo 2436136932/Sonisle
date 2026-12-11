@@ -4,14 +4,14 @@
 
 # Sonisle
 
-**一个基于 Material 3 设计的 Android 网易云音乐客户端**
+**一个基于 Material 3 设计的网易云音乐客户端（Android + Windows）**
 
 [![Latest release](https://img.shields.io/github/v/release/2436136932/Sonisle?include_prereleases&label=release)](https://github.com/2436136932/Sonisle/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/2436136932/Sonisle/total)](https://github.com/2436136932/Sonisle/releases)
 [![License](https://img.shields.io/badge/license-GPLv3-blue.svg)](./LICENSE)
 [![Min SDK](https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-3ddc84.svg)](https://developer.android.com)
 
-[下载 APK](https://github.com/2436136932/Sonisle/releases/latest) · [更新日志](https://github.com/2436136932/Sonisle/releases) · [问题反馈](https://github.com/2436136932/Sonisle/issues) · [Web 端](https://github.com/2436136932/Sonisle-web)
+[下载 APK / EXE](https://github.com/2436136932/Sonisle/releases/latest) · [更新日志](https://github.com/2436136932/Sonisle/releases) · [问题反馈](https://github.com/2436136932/Sonisle/issues)
 
 </div>
 
@@ -23,7 +23,21 @@ Sonisle 是一个完全用 Kotlin + Jetpack Compose 编写的网易云音乐第�
 
 > Sonisle 是非官方客户端。
 
-同一项目的 Web 端在 [Sonisle-web](https://github.com/2436136932/Sonisle-web)。
+## 两个平台
+
+从 3.9.0 起，每个版本同时发布 **Android APK** 与 **Windows 便携版 EXE**，版本号一致。
+
+- **Android**：Kotlin + Jetpack Compose + Media3，直接连接网易云接口，无需自建服务
+- **Windows**：Electron 外壳 + 本地 Node 服务（`desktop/web`），便携版免安装，数据与日志写在 exe 同目录
+- 两端共用同一套换源与搜索逻辑，都能跨平台换源播放
+
+### 关于 Web 仓库
+
+网页层原先独立在 [Sonisle-web](https://github.com/2436136932/Sonisle-web)，现已并入本仓库的 `desktop/web`。
+
+并入原因：桌面端打包前需要克隆网页层，一旦本地克隆落后，上传改动会覆盖别人刚推的提交（真实发生过）。并入后只有一个源，构建也不再依赖网络。
+
+原仓库的逐次提交历史未一并导入，内容完整保留，来源与取舍见 [`desktop/web/UPSTREAM.md`](desktop/web/UPSTREAM.md)。原仓库建议保留为只读存档。
 
 ## 功能特性
 
