@@ -31,11 +31,13 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +50,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -59,6 +62,7 @@ import coil3.compose.AsyncImage
 import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.constants.MediaItemHeight
+import com.rcmiku.music.utils.LyricOffsetStore
 import com.rcmiku.music.utils.parseLrc
 import com.rcmiku.music.viewModel.LyricViewModel
 import kotlinx.coroutines.launch
@@ -81,6 +85,19 @@ fun Lyric(
     val lrcLine = lyric?.lrc?.lyric?.parseLrc()
     var currentIndex by remember { mutableIntStateOf(0) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
+
+    // 歌词偏移：按曲目单独保存，重新进入这首歌时沿用上次的调整。
+    val context = LocalContext.current
+    var offsetMs by remember(currentMediaId) { mutableLongStateOf(0L) }
+    LaunchedEffect(currentMediaId) {
+        offsetMs = currentMediaId?.let { LyricOffsetStore.read(context, it) } ?: 0L
+    }
+    fun updateOffset(delta: Long) {
+        val next = (offsetMs + delta).coerceIn(-LyricOffsetStore.LIMIT_MS, LyricOffsetStore.LIMIT_MS)
+        offsetMs = next
+        val id = currentMediaId ?: return
+        coroutineScope.launch { LyricOffsetStore.write(context, id, next) }
+    }
 
     LaunchedEffect(currentMediaId) {
         currentIndex = 0
@@ -150,6 +167,44 @@ fun Lyric(
                 }
             }
 
+            // 时间轴微调：借来的歌词常与视频有偏差，按 0.25 秒为单位调整。
+            if (lrcLine != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = "歌词偏移",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { updateOffset(-LyricOffsetStore.STEP_MS) }) {
+                        Text("−0.25s")
+                    }
+                    Text(
+                        text = LyricOffsetStore.format(offsetMs),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                    TextButton(onClick = { updateOffset(LyricOffsetStore.STEP_MS) }) {
+                        Text("+0.25s")
+                    }
+                    if (offsetMs != 0L) {
+                        TextButton(onClick = {
+                            offsetMs = 0L
+                            currentMediaId?.let {
+                                coroutineScope.launch { LyricOffsetStore.write(context, it, 0L) }
+                            }
+                        }) {
+                            Text("重置")
+                        }
+                    }
+                }
+            }
+
             lrcLine?.let { lrcLines ->
 
                 LaunchedEffect(listState.isScrollInProgress) {
@@ -157,7 +212,8 @@ fun Lyric(
                 }
 
                 LaunchedEffect(position) {
-                    val index = lrcLines.indexOfLast { it.time <= position }
+                    // 偏移量：正值表示歌词整体延后（歌词比声音快时调大）。
+                    val index = lrcLines.indexOfLast { it.time + offsetMs <= position }
                     if (index != currentIndex) {
                         currentIndex = index
                         if (autoScrollEnabled) {
@@ -209,7 +265,8 @@ fun Lyric(
                                     .clip(MaterialTheme.shapes.small)
                                     .clickable {
                                         lrcLines[index].time.let {
-                                            mediaController?.seekTo(it)
+                                            // 点击某行时同样带上偏移，否则会跳到错的位置。
+                                            mediaController?.seekTo(it + offsetMs)
                                             coroutineScope.launch {
                                                 currentIndex = index
                                             }
