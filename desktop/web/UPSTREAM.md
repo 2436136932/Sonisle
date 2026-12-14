@@ -21,6 +21,22 @@ commit: 00a835be4bdb83b2093422ba1cd0b0e35f51f3bf
 - 原仓库 Sonisle-web 建议改为只读归档，并在 README 指向本仓库。
 - 授权与第三方声明见 `LICENSE`、`NOTICE`，随包一起分发。
 
+## 依赖安装方式（重要）
+
+这个目录的 `node_modules` **必须用 npm 扁平安装**：
+
+```bash
+cd desktop/web
+npm install --omit=dev
+```
+
+不要用 pnpm。pnpm 默认把依赖做成 junction（重解析点），而便携包会把 `resources/web`
+打进 ZIP、用户机器上再解压——重解析点在这个过程中会退化成普通文件，`require` 直接失败。
+
+**这个坑真实发生过**：`qrcode` 正是通过 junction 链接的，结果桌面端所有登录二维码都
+显示「二维码渲染失败」，而其他功能完全正常，很难联想到依赖布局。
+`scripts/make-portable.mjs` 现在会在打包前扫描重解析点并直接报错，避免再发出去。
+
 ## 后续改动
 
 直接改这个目录，跟主仓库其他代码一起提交。不要再从 Sonisle-web 克隆覆盖。

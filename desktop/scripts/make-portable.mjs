@@ -9,7 +9,16 @@
 //
 // 引导器源码见 build/launcher/SonisleLauncher.cs，用系统自带的 csc 编译。
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
@@ -25,6 +34,52 @@ const unpacked = join(desktopDir, 'dist', 'win-unpacked')
 const appExe = join(unpacked, 'Sonisle.exe')
 if (!existsSync(appExe)) {
   throw new Error(`缺少解包目录 ${unpacked}，先运行 electron-builder --win dir`)
+}
+
+// 便携包里的网页层会被打进 ZIP 再解压，重解析点（pnpm 的 junction）在这个过程里会失效：
+// 解出来只是一个指向目标路径的普通文件，require 直接失败。
+// 曾经因此让"登录二维码全部渲染失败"——因为 qrcode 正是通过 junction 链接的。
+// 这里在打包前直接拦下来，而不是等用户遇到怪问题。
+function assertNoReparsePoints(root) {
+  const stack = [root]
+  const found = []
+  while (stack.length) {
+    const dir = stack.pop()
+    let entries = []
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const e of entries) {
+      const full = join(dir, e.name)
+      let stat = null
+      try {
+        stat = lstatSync(full)
+      } catch {
+        continue
+      }
+      // Windows 上 junction 表现为目录 + 重解析点
+      if (stat.isSymbolicLink()) {
+        found.push(full)
+      } else if (stat.isDirectory()) {
+        stack.push(full)
+      }
+    }
+  }
+  return found
+}
+
+const webDir = join(unpacked, 'resources', 'web')
+if (existsSync(webDir)) {
+  const links = assertNoReparsePoints(webDir)
+  if (links.length) {
+    throw new Error(
+      `网页层里有 ${links.length} 个符号链接/junction，打包后会失效。\n` +
+        `请改用扁平安装：cd desktop/web && npm install --omit=dev\n` +
+        `前几个：${links.slice(0, 3).join(', ')}`
+    )
+  }
 }
 
 const buildDir = join(desktopDir, 'build')
