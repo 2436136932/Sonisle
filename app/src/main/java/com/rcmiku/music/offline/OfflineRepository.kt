@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.File
+import java.io.FileOutputStream
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -106,13 +107,18 @@ class OfflineRepository(private val context: Context) {
     ): Result<OfflineTrack> = withContext(Dispatchers.IO) {
         val safeName = buildFileName(track, source)
         val target = File(dir, safeName)
+        val part = File(dir, "$safeName.part")
         _downloadState.value = DownloadState.Running(track.name, 0)
+        var savedTarget = false
         try {
-            val bytes = fetch(source.url) { percent ->
+            fetchToFile(source.url, part) { percent ->
                 _downloadState.value = DownloadState.Running(track.name, percent)
             }
-            if (bytes.isEmpty()) throw IOException("下载内容为空")
-            target.writeBytes(bytes)
+            val bytes = part.length()
+            if (bytes <= 0) throw IOException("下载内容为空")
+            if (target.exists()) target.delete()
+            if (!part.renameTo(target)) throw IOException("保存下载文件失败")
+            savedTarget = true
 
             val entry = OfflineTrack(
                 platformKey = track.platform.key,
@@ -123,7 +129,7 @@ class OfflineRepository(private val context: Context) {
                 coverUrl = track.coverUrl,
                 durationMs = track.durationMs,
                 fileName = safeName,
-                bytes = bytes.size.toLong(),
+                bytes = bytes,
                 qualityLabel = source.qualityLabel,
                 downloadedAt = System.currentTimeMillis(),
             )
@@ -135,7 +141,7 @@ class OfflineRepository(private val context: Context) {
             _downloadState.value = DownloadState.Done(track.name)
             Result.success(entry)
         } catch (error: Exception) {
-            target.delete()
+            if (savedTarget) target.delete()
             _downloadState.value = DownloadState.Failed(track.name, error.message ?: "下载失败")
             Result.failure(error)
         }
@@ -155,7 +161,12 @@ class OfflineRepository(private val context: Context) {
     }
 
     private fun persist(list: List<OfflineTrack>) {
-        runCatching { indexFile.writeText(json.encodeToString(list)) }
+        val tmp = File(dir, "index.json.tmp")
+        tmp.writeText(json.encodeToString(list))
+        if (!tmp.renameTo(indexFile)) {
+            indexFile.delete()
+            if (!tmp.renameTo(indexFile)) throw IOException("保存离线索引失败")
+        }
     }
 
     private fun buildFileName(track: PlatformTrack, source: PlaybackSource.Full): String {
@@ -166,29 +177,77 @@ class OfflineRepository(private val context: Context) {
         return "$base.$ext"
     }
 
-    private fun fetch(url: String, onProgress: (Int) -> Unit): ByteArray {
-        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+    /** 新建下载连接；[from] 大于 0 时带 Range 从断点续传。 */
+    private fun openConnection(url: String, from: Long): HttpURLConnection =
+        (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true
+            setRequestProperty("Accept-Encoding", "identity")
             setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13)")
+            if (from > 0) setRequestProperty("Range", "bytes=$from-")
         }
+
+    /**
+     * 流式写入临时文件，支持断点续传。
+     *
+     * 旧实现把整首歌读进 ByteArray，Hi-Res 歌曲可能占爆内存；现在边读边写，
+     * 进程被杀后留下 .part，下次从已有的字节数继续下载。
+     */
+    private fun fetchToFile(url: String, part: File, onProgress: (Int) -> Unit) {
+        var existing = if (part.exists()) part.length() else 0L
+        var connection = openConnection(url, existing)
+        var code = connection.responseCode
+
+        // 服务器对超出范围的续传返回 416：丢掉残缺文件后从头来一次。
+        if (code == 416 && existing > 0) {
+            connection.disconnect()
+            part.delete()
+            existing = 0L
+            connection = openConnection(url, 0)
+            code = connection.responseCode
+        }
+
         try {
-            val total = connection.contentLengthLong
+            if (code >= 400) throw IOException("HTTP $code")
+            val append = code == HttpURLConnection.HTTP_PARTIAL && existing > 0
+            var total = if (append) parseContentRangeTotal(connection.getHeaderField("Content-Range")) else -1L
+            if (!append && existing > 0) {
+                // 服务器不支持 Range，返回 200：只能从零开始覆盖。
+                part.delete()
+                existing = 0L
+            }
+            if (append && total <= 0) {
+                val remaining = connection.contentLengthLong
+                if (remaining > 0) total = existing + remaining
+            }
+            if (total <= 0) total = connection.contentLengthLong
             connection.inputStream.use { input ->
-                val buffer = ByteArray(64 * 1024)
-                val out = java.io.ByteArrayOutputStream()
-                var read: Int
-                while (input.read(buffer).also { read = it } > 0) {
-                    out.write(buffer, 0, read)
-                    if (total > 0) {
-                        onProgress(((out.size() * 100L) / total).toInt().coerceIn(0, 100))
+                FileOutputStream(part, append).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var written = existing
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        written += read
+                        if (total > 0) {
+                            onProgress(((written * 100L) / total).toInt().coerceIn(0, 100))
+                        }
+                    }
+                    output.flush()
+                    if (total > 0 && part.length() != total) {
+                        throw IOException("下载不完整：期望 $total 字节，实际 ${part.length()} 字节")
                     }
                 }
-                return out.toByteArray()
             }
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun parseContentRangeTotal(header: String?): Long {
+        val match = Regex("""/(\d+)\s*$""").find(header.orEmpty()) ?: return -1L
+        return match.groupValues[1].toLongOrNull() ?: -1L
     }
 }

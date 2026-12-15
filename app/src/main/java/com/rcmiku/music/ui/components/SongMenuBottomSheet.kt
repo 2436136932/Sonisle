@@ -28,7 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -84,7 +84,7 @@ fun SongMenuBottomSheet(
     val userId by rememberPreference(userIdKye, 0L)
     val mediaController = LocalPlayerController.current.controller
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+        .collectAsStateWithLifecycle(emptyList())
 
     val scope = rememberCoroutineScope()
 

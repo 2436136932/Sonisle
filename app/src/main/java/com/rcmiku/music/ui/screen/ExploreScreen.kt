@@ -39,7 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -95,7 +95,7 @@ fun ExploreScreen(
     navController: NavHostController,
     exploreScreenViewModel: ExploreScreenViewModel = hiltViewModel(),
 ) {
-    val topListState by exploreScreenViewModel.topList.collectAsState()
+    val topListState by exploreScreenViewModel.topList.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current

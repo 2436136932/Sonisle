@@ -11,16 +11,23 @@
 
 const http = require('http');
 const https = require('https');
+const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
+const { Readable, Transform } = require('node:stream');
+const { pipeline } = require('node:stream/promises');
 const { URL } = require('url');
 const { createClient, httpRequest, USER_AGENT } = require('./lib/ncm');
 const { SessionStore } = require('./lib/session');
+const { strictScore, looseScore } = require('./lib/match');
 const qq = require('./lib/platforms/qq');
 const bili = require('./lib/platforms/bilibili');
 
 const PORT = Number(process.env.PORT || 8091);
 const HOST = process.env.HOST || '0.0.0.0';
+// 桌面端会为每次启动生成一个随机令牌。设置后所有 /api 请求都要带令牌，
+// 避免本机其他网页读写账号数据。独立部署的网页服务可以不设置，保持原有用法。
+const API_TOKEN = String(process.env.SONISLE_API_TOKEN || '');
 const ROOT = __dirname;
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
@@ -46,6 +53,40 @@ function cmpVersion(a, b) {
 
 const client = createClient({ dataDir: DATA_DIR });
 const sessions = new SessionStore(path.join(DATA_DIR, 'sessions.json'));
+
+function tokenMatches(candidate) {
+  if (!API_TOKEN || typeof candidate !== 'string') return false;
+  const a = Buffer.from(candidate);
+  const b = Buffer.from(API_TOKEN);
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+function isLoopbackOrigin(origin) {
+  if (!origin) return true; // 同源 GET 通常不带 Origin
+  try {
+    const parsed = new URL(origin);
+    return (
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost') &&
+      Number(parsed.port || 80) === PORT
+    );
+  } catch {
+    return false;
+  }
+}
+
+function requestIsAuthorized(req, url) {
+  if (!API_TOKEN) return true;
+  const header = req.headers['x-sonisle-token'];
+  const queryToken = url && (
+    url.pathname === '/api/stream' ||
+    url.pathname === '/api/img' ||
+    url.pathname === '/api/download'
+  )
+    ? url.searchParams.get('token')
+    : null;
+  return tokenMatches(header) || tokenMatches(queryToken);
+}
 
 /* 出口 IP：风控提示里告诉用户"网易云看到的是哪个 IP" */
 let egressIp = '';
@@ -98,7 +139,6 @@ function sendJson(res, status, payload) {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.length,
     'Cache-Control': 'no-store',
-    'Access-Control-Allow-Origin': '*',
   });
   res.end(body);
 }
@@ -177,10 +217,71 @@ const cache = new Map();
 
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
 // 与安卓端对应的两个可调项：缓存条目上限、无法播放时是否自动跳过。
-const DEFAULT_SETTINGS = { cacheLimit: 400, autoSkip: false };
+const DEFAULT_UI_SETTINGS = {
+  quality: 'exhigh',
+  volume: 0.8,
+  repeat: 'off',
+  shuffle: false,
+  likesTab: 'netease',
+  skipUpdate: '',
+  // key = 平台:歌曲 id，单位毫秒；随 settings.json 跟着便携目录迁移。
+  lyricOffsets: {},
+};
+const DEFAULT_SETTINGS = {
+  cacheLimit: 400,
+  autoSkip: false,
+  ui: DEFAULT_UI_SETTINGS,
+};
 const CACHE_LIMIT_CHOICES = [100, 200, 400, 800, 1600];
+const QUALITY_CHOICES = ['standard', 'higher', 'exhigh', 'lossless', 'hires'];
+const REPEAT_CHOICES = ['off', 'all', 'one'];
+const LIKES_TAB_CHOICES = ['netease', 'qq', 'bilibili'];
 
-let settings = { ...DEFAULT_SETTINGS };
+/**
+ * 界面偏好以前存在 Electron 的 localStorage 里，但页面每次启动用随机端口，
+ * localStorage 按 origin 隔离，导致重启后设置丢失。
+ * 现在存到 data/settings.json：既持久，也随整个便携目录迁移。
+ */
+function mergeUiSettings(raw, base) {
+  const previous = base || DEFAULT_UI_SETTINGS;
+  const next = {
+    quality: QUALITY_CHOICES.includes(previous.quality) ? previous.quality : DEFAULT_UI_SETTINGS.quality,
+    volume: Number.isFinite(Number(previous.volume))
+      ? Math.min(1, Math.max(0, Number(previous.volume)))
+      : DEFAULT_UI_SETTINGS.volume,
+    repeat: REPEAT_CHOICES.includes(previous.repeat) ? previous.repeat : DEFAULT_UI_SETTINGS.repeat,
+    shuffle: Boolean(previous.shuffle),
+    likesTab: LIKES_TAB_CHOICES.includes(previous.likesTab)
+      ? previous.likesTab
+      : DEFAULT_UI_SETTINGS.likesTab,
+    skipUpdate: typeof previous.skipUpdate === 'string' ? previous.skipUpdate.slice(0, 64) : '',
+    lyricOffsets: previous.lyricOffsets && typeof previous.lyricOffsets === 'object'
+      ? { ...previous.lyricOffsets }
+      : {},
+  };
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return next;
+
+  if (QUALITY_CHOICES.includes(raw.quality)) next.quality = raw.quality;
+  if (raw.volume !== undefined && Number.isFinite(Number(raw.volume))) {
+    next.volume = Math.min(1, Math.max(0, Number(raw.volume)));
+  }
+  if (REPEAT_CHOICES.includes(raw.repeat)) next.repeat = raw.repeat;
+  if (typeof raw.shuffle === 'boolean') next.shuffle = raw.shuffle;
+  if (LIKES_TAB_CHOICES.includes(raw.likesTab)) next.likesTab = raw.likesTab;
+  if (typeof raw.skipUpdate === 'string') next.skipUpdate = raw.skipUpdate.slice(0, 64);
+  if (raw.lyricOffsets && typeof raw.lyricOffsets === 'object' && !Array.isArray(raw.lyricOffsets)) {
+    const offsets = {};
+    for (const [key, value] of Object.entries(raw.lyricOffsets).slice(0, 2000)) {
+      const ms = Number(value);
+      if (!key || !Number.isFinite(ms)) continue;
+      offsets[String(key).slice(0, 120)] = Math.round(Math.min(10000, Math.max(-10000, ms)));
+    }
+    next.lyricOffsets = offsets;
+  }
+  return next;
+}
+
+let settings = { ...DEFAULT_SETTINGS, ui: mergeUiSettings({}, DEFAULT_UI_SETTINGS) };
 
 function loadSettings() {
   try {
@@ -189,9 +290,10 @@ function loadSettings() {
       const raw = fs.readFileSync(SETTINGS_FILE, 'utf8').replace(/^\uFEFF/, '');
       const parsed = JSON.parse(raw);
       settings = { ...DEFAULT_SETTINGS, ...parsed };
+      settings.ui = mergeUiSettings(parsed.ui, DEFAULT_UI_SETTINGS);
     }
   } catch {
-    settings = { ...DEFAULT_SETTINGS };
+    settings = { ...DEFAULT_SETTINGS, ui: mergeUiSettings({}, DEFAULT_UI_SETTINGS) };
   }
   if (!CACHE_LIMIT_CHOICES.includes(settings.cacheLimit)) {
     settings.cacheLimit = DEFAULT_SETTINGS.cacheLimit;
@@ -201,14 +303,19 @@ function loadSettings() {
 }
 
 function saveSettings(next) {
+  const merged = { ...settings, ...(next || {}) };
   settings = {
-    cacheLimit: CACHE_LIMIT_CHOICES.includes(next.cacheLimit)
-      ? next.cacheLimit
+    cacheLimit: CACHE_LIMIT_CHOICES.includes(merged.cacheLimit)
+      ? merged.cacheLimit
       : settings.cacheLimit,
-    autoSkip: Boolean(next.autoSkip),
+    autoSkip: Boolean(merged.autoSkip),
+    ui: mergeUiSettings(merged.ui, settings.ui),
   };
   try {
-    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+    fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+    const tmp = SETTINGS_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(settings, null, 2) + '\n', 'utf8');
+    fs.renameSync(tmp, SETTINGS_FILE);
   } catch {
     /* 写盘失败不影响本次会话内生效 */
   }
@@ -411,12 +518,11 @@ function proxyAudio(req, res, target, fallbackType, referer, extraHeaders) {
       const contentType = upstreamType.startsWith('audio/')
         ? upstreamType
         : fallbackType || upstreamType || 'audio/mpeg';
-      const outHeaders = {
-        'Content-Type': contentType,
-        'Accept-Ranges': 'bytes',
-        'Access-Control-Allow-Origin': '*',
-        'Cache-Control': 'no-store',
-      };
+        const outHeaders = {
+          'Content-Type': contentType,
+          'Accept-Ranges': 'bytes',
+          'Cache-Control': 'no-store',
+        };
       for (const k of ['content-length', 'content-range', 'etag', 'last-modified']) {
         if (up.headers[k]) outHeaders[k] = up.headers[k];
       }
@@ -465,7 +571,6 @@ function proxyImage(req, res, target) {
       const outHeaders = {
         'Content-Type': up.headers['content-type'] || 'image/jpeg',
         'Cache-Control': 'public, max-age=86400',
-        'Access-Control-Allow-Origin': '*',
       };
       if (up.headers['content-length']) outHeaders['Content-Length'] = up.headers['content-length'];
       res.writeHead(200, outHeaders);
@@ -654,7 +759,12 @@ async function handleApi(req, res, url) {
             // 去掉可能的 BOM：外部工具写出的 JSON 常带它，JSON.parse 会直接报错。
             const raw = fs.readFileSync(pendingFile, 'utf8').replace(/^\uFEFF/, '');
             const pd = JSON.parse(raw);
-            pendingReady = !!(pd && pd.path && fs.existsSync(pd.path));
+            pendingReady = Boolean(
+              pd &&
+              pd.path &&
+              fs.existsSync(pd.path) &&
+              (!pd.bytes || fs.statSync(pd.path).size === Number(pd.bytes))
+            );
           }
         } catch {
           pendingReady = false;
@@ -689,37 +799,86 @@ async function handleApi(req, res, url) {
         });
         if (!rel.ok) throw new Error('HTTP ' + rel.status);
         const release = await rel.json();
-        const asset = (release.assets || []).find((a) => a.state === 'uploaded' && /\.exe$/i.test(a.name));
+        const assets = release.assets || [];
+        const asset = assets.find((a) => a.state === 'uploaded' && /\.exe$/i.test(a.name));
         if (!asset) throw new Error('该版本没有 exe 资产');
+        const shaAsset = assets.find(
+          (a) =>
+            a.state === 'uploaded' &&
+            new RegExp('^' + asset.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\.sha256$', 'i').test(a.name)
+        );
+        if (!shaAsset) throw new Error('该版本缺少 .sha256 校验文件，已停止更新');
+        const shaRes = await fetch(shaAsset.browser_download_url, {
+          headers: { 'User-Agent': 'Sonisle-Desktop' },
+        });
+        if (!shaRes.ok) throw new Error('校验文件下载失败 HTTP ' + shaRes.status);
+        const expected = (String(await shaRes.text()).trim().split(/\s+/)[0] || '').toLowerCase();
+        if (!/^[0-9a-f]{64}$/.test(expected)) throw new Error('校验文件格式异常');
 
         // 放在 data 里而不是 data 旁边：便携版的数据目录本来就跟着 exe 走，
         // 集中在一处便于整体迁移，也让主进程按同一约定找到待替换文件。
         const dir = path.join(DATA_DIR, 'updates');
         await fs.promises.mkdir(dir, { recursive: true });
         const target = path.join(dir, asset.name);
+        const part = target + '.part';
 
         const bin = await fetch(asset.browser_download_url, { headers: { 'User-Agent': 'Sonisle-Desktop' } });
-        if (!bin.ok) throw new Error('下载失败 HTTP ' + bin.status);
-        const buf = Buffer.from(await bin.arrayBuffer());
-        await fs.promises.writeFile(target, buf);
+        if (!bin.ok || !bin.body) throw new Error('下载失败 HTTP ' + bin.status);
+        let digest;
+        let size;
+        try {
+          // 流式落盘，不再把 100MB+ 的安装包整个放进内存。
+          const hash = crypto.createHash('sha256');
+          const hasher = new Transform({
+            transform(chunk, _encoding, callback) {
+              hash.update(chunk);
+              callback(null, chunk);
+            },
+          });
+          await pipeline(
+            Readable.fromWeb(bin.body),
+            hasher,
+            fs.createWriteStream(part),
+            { signal: AbortSignal.timeout(15 * 60 * 1000) }
+          );
+          digest = hash.digest('hex');
+          size = (await fs.promises.stat(part)).size;
+          if (asset.size && size !== Number(asset.size)) {
+            throw new Error(`安装包大小不符（期望 ${asset.size}，实际 ${size}）`);
+          }
+          if (digest !== expected) throw new Error('安装包 SHA-256 校验失败');
+          await fs.promises.rename(part, target);
+        } catch (err) {
+          await fs.promises.rm(part, { force: true }).catch(() => {});
+          throw err;
+        }
 
         // 记下待替换信息，桌面端在退出时据此覆盖正在运行的 exe。
         // Windows 不允许覆盖运行中的程序，只能等进程结束。
+        const pendingFile = path.join(dir, 'pending.json');
         await fs.promises.writeFile(
-          path.join(dir, 'pending.json'),
+          pendingFile + '.tmp',
           JSON.stringify(
-            { path: target, name: asset.name, version: String(release.tag_name || '').replace(/^v/, '') },
+            {
+              path: target,
+              name: asset.name,
+              version: String(release.tag_name || '').replace(/^v/, ''),
+              sha256: digest,
+              bytes: size,
+            },
             null,
             2
           ),
           'utf8'
         );
+        await fs.promises.rename(pendingFile + '.tmp', pendingFile);
 
         return sendJson(res, 200, {
           ok: true,
           path: target,
           name: asset.name,
-          bytes: buf.length,
+          bytes: size,
+          sha256: digest,
           version: String(release.tag_name || '').replace(/^v/, ''),
         });
       } catch (err) {
@@ -1050,10 +1209,11 @@ async function handleApi(req, res, url) {
     case '/settings': {
       if (method === 'POST') {
         const body = await readJsonBody(req);
-        const next = saveSettings({
-          cacheLimit: Number(body && body.cacheLimit) || settings.cacheLimit,
-          autoSkip: body && body.autoSkip,
-        });
+        const patch = {};
+        if (body && body.cacheLimit !== undefined) patch.cacheLimit = Number(body.cacheLimit);
+        if (body && body.autoSkip !== undefined) patch.autoSkip = body.autoSkip;
+        if (body && body.ui !== undefined) patch.ui = body.ui;
+        const next = saveSettings(patch);
         return sendJson(res, 200, { ok: true, ...next, ...cacheStats() });
       }
       return sendJson(res, 200, {
@@ -1367,50 +1527,10 @@ async function handleApi(req, res, url) {
         }
       };
 
-      const normalizeForMatch = (raw) =>
-        String(raw || '')
-          .replace(/[《》【】\[\]（）()「」『』<>"'—\-|｜·,，.。!！?？:：;；\/\\]/g, '')
-          .replace(/\s+/g, '')
-          .toLowerCase();
-
-      const targetName = normalizeForMatch(name);
-      const targetArtist = normalizeForMatch(artists);
-      const strictScore = (candidate) => {
-        const candName = normalizeForMatch(candidate.name);
-        if (!targetName || !candName) return -1;
-        const exact = candName === targetName;
-        if (!exact && !candName.includes(targetName)) return -1;
-        const durationOk =
-          !targetDuration ||
-          !candidate.duration ||
-          Math.abs(candidate.duration - targetDuration) < 5000;
-        if (!durationOk) return -1;
-        let score = exact ? 100 : 50;
-        if (targetArtist && candName.includes(targetArtist)) score += 30;
-        score -= Math.min(Math.floor(candName.length / 20), 15);
-        return score;
-      };
-
-      // 宽松兜底：严格匹配找不到时用，长度阈值放宽、包含关系双向、时长允许 90 秒误差
-      const looseScore = (candidate) => {
-        const candName = normalizeForMatch(candidate.name);
-        if (!targetName || !candName) return -1;
-        const exact = candName === targetName;
-        const contains = candName.includes(targetName) || targetName.includes(candName);
-        const artistHit = Boolean(targetArtist) && candName.includes(targetArtist);
-        if (!exact && !contains && !artistHit) return -1;
-        const durationOk =
-          !targetDuration ||
-          !candidate.duration ||
-          Math.abs(candidate.duration - targetDuration) < 90000;
-        if (!durationOk) return -1;
-        let score = exact ? 100 : contains ? 50 : 20;
-        if (artistHit) score += 30;
-        score -= Math.min(Math.floor(candName.length / 20), 15);
-        return score;
-      };
-
-      const scoreFn = relaxed ? looseScore : strictScore;
+      const target = { name, artists, duration: targetDuration };
+      const scoreFn = relaxed
+        ? (candidate) => looseScore(target, candidate)
+        : (candidate) => strictScore(target, candidate);
       const found = [];
       for (const platform of platforms) {
         const songs = await searchOne(platform);
@@ -1823,9 +1943,33 @@ async function handleApi(req, res, url) {
     }
 
     case '/report': {
-      // 原先直接返回 ok:true 却没做任何上报——属于假成功，这里如实返回未实现。
       if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST required' });
-      return sendJson(res, 501, { ok: false, error: 'not_implemented', message: '播放上报尚未实现' });
+      if (!client.store.isLoggedIn()) return sendJson(res, 401, { ok: false, error: '未登录' });
+      const body = await readJsonBody(req);
+      const id = Number(body && body.id);
+      if (!Number.isFinite(id) || id <= 0) return sendJson(res, 400, { ok: false, error: 'id required' });
+      const total = Number(body.total) > 0 ? Math.floor(Number(body.total)) : undefined;
+      const played = Math.max(1, Math.floor(Number(body.time) || 0));
+      if (played > 24 * 60 * 60) return sendJson(res, 400, { ok: false, error: 'time invalid' });
+      const params = {
+        id,
+        time: total ? Math.min(played, total) : played,
+        total,
+        sourceid: body.sourceid || undefined,
+        source: body.source || undefined,
+        name: body.name || undefined,
+        artist: body.artist || undefined,
+        level: body.level || undefined,
+      };
+      const json = await ncm('/scrobble/v1', params);
+      if (json.code !== 200) {
+        return sendJson(res, 200, {
+          ok: false,
+          code: json.code,
+          error: json.message || json.msg || '播放上报被拒绝',
+        });
+      }
+      return sendJson(res, 200, { ok: true, code: 200 });
     }
 
     default:
@@ -1886,21 +2030,27 @@ const server = http.createServer((req, res) => {
 
   res.on('finish', () => {
     if (url.pathname.startsWith('/api')) {
-      console.log(`${req.method} ${url.pathname}${url.search.slice(0, 80)} -> ${res.statusCode} ${Date.now() - started}ms`);
+      const search = url.search.replace(/([?&])token=[^&]*/g, '$1token=***');
+      console.log(`${req.method} ${url.pathname}${search.slice(0, 80)} -> ${res.statusCode} ${Date.now() - started}ms`);
     }
   });
 
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Headers': 'Content-Type',
-      'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
-    });
+    // 页面和接口同源，不需要跨域头；删掉通配 CORS，避免其他网页直接读取本机接口。
+    res.writeHead(204);
     res.end();
     return;
   }
 
   if (url.pathname.startsWith('/api/')) {
+    if (!requestIsAuthorized(req, url)) {
+      sendJson(res, 401, { ok: false, error: 'unauthorized' });
+      return;
+    }
+    if (API_TOKEN && !isLoopbackOrigin(req.headers.origin)) {
+      sendJson(res, 403, { ok: false, error: 'forbidden origin' });
+      return;
+    }
     handleApi(req, res, url).catch((e) => {
       console.error('[api]', url.pathname, e && e.message);
       if (!res.headersSent) {

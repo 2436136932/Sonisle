@@ -22,7 +22,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,7 +52,7 @@ import kotlinx.coroutines.withContext
 fun OfflineScreen(navController: NavController) {
     val context = LocalContext.current
     val repository = remember { OfflineRepository(context.applicationContext) }
-    val tracks by repository.tracks.collectAsState()
+    val tracks by repository.tracks.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) {

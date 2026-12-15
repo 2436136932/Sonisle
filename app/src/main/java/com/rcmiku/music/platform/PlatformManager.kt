@@ -227,43 +227,6 @@ object PlatformManager {
         found.sortedByDescending { it.score }.take(limit)
     }
 
-    /**
-     * 判断候选是否与目标歌曲是同一个版本，返回分数（-1 表示不匹配）。
-     *
-     * 各平台命名差异很大：网易云/QQ 是「歌名」，B 站是「视频标题」。
-     * 因此不能要求完全相等，改为：
-     * 1. 标题包含歌名（归一化后比较）
-     * 2. 时长相差 5 秒以内（任一方未知时放行）
-     * 3. 标题包含原唱者名则加分
-     * 4. 标题越长越可能是合集或教程，扣分
-     */
-    private fun matchScore(track: PlatformTrack, candidate: PlatformTrack): Int {
-        val targetName = normalizeForMatch(track.name)
-        val candName = normalizeForMatch(candidate.name)
-        if (targetName.isBlank() || candName.isBlank()) return -1
-
-        val exact = candName == targetName
-        if (!exact && !candName.contains(targetName)) return -1
-
-        val durationOk = track.durationMs == 0L ||
-            candidate.durationMs == 0L ||
-            kotlin.math.abs(candidate.durationMs - track.durationMs) < 5_000
-        if (!durationOk) return -1
-
-        var score = if (exact) 100 else 50
-        val artist = normalizeForMatch(track.artists)
-        if (artist.isNotBlank() && candName.contains(artist)) score += 30
-        // 合集/教程类标题通常很长，压低其优先级。
-        score -= (candName.length / 20).coerceAtMost(15)
-        return score
-    }
-
-    /** 去掉标点、括号内容与空白，只保留文字和数字，便于跨平台比较。 */
-    private fun normalizeForMatch(raw: String): String = raw
-        .replace(Regex("[《》【】\\[\\]（）()「」『』<>\"'—\\-|｜·,，.。!！?？:：;；/\\\\]"), "")
-        .replace(Regex("\\s+"), "")
-        .lowercase()
-
     suspend fun lyrics(track: PlatformTrack): Result<PlatformLyric> =
         platform(track.platform)?.lyrics(track)
             ?: Result.failure(IllegalStateException("未找到该平台的实现"))

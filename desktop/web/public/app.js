@@ -19,6 +19,20 @@
     hires: 'Hi-Res',
   };
 
+  // 这些偏好随 data/settings.json 保存，跟着便携目录一起迁移。
+  // 不再使用 localStorage：页面每次启动的端口不同，localStorage 的 origin 也会变。
+  const DEFAULT_UI_PREFS = {
+    quality: 'exhigh',
+    volume: 0.8,
+    repeat: 'off',
+    shuffle: false,
+    likesTab: 'netease',
+    skipUpdate: '',
+    lyricOffsets: {},
+  };
+
+  let apiToken = '';
+
   const PLACEHOLDER =
     'data:image/svg+xml;utf8,' +
     encodeURIComponent(
@@ -35,10 +49,10 @@
     current: null,
     requested: null,
     playing: false,
-    quality: localStorage.getItem('sonisle.quality') || 'exhigh',
-    volume: Number(localStorage.getItem('sonisle.volume') || 0.8),
-    repeat: localStorage.getItem('sonisle.repeat') || 'off',
-    shuffle: localStorage.getItem('sonisle.shuffle') === '1',
+    quality: DEFAULT_UI_PREFS.quality,
+    volume: DEFAULT_UI_PREFS.volume,
+    repeat: DEFAULT_UI_PREFS.repeat,
+    shuffle: DEFAULT_UI_PREFS.shuffle,
     liked: new Set(),
     platforms: { netease: {}, qq: {}, bilibili: {} },
     lyricLines: [],
@@ -46,7 +60,11 @@
     // 歌词时间轴偏移（毫秒），正值让歌词整体延后；按曲目分别保存
     lyricOffsetMs: 0,
     // 与安卓端对应的用户设置，持久化在本地服务端（data/settings.json）。
-    settings: { cacheLimit: 400, autoSkip: false },
+    settings: {
+      cacheLimit: 400,
+      autoSkip: false,
+      ui: { ...DEFAULT_UI_PREFS, lyricOffsets: {} },
+    },
     // 睡眠定时：off / duration（按分钟）/ song（播完当前歌曲）
     sleepMode: 'off',
     sleepEndsAt: 0,
@@ -66,6 +84,14 @@
   const audio = new Audio();
   audio.preload = 'metadata';
   audio.volume = state.volume;
+  // 听歌上报状态：与 Android PlaybackService 的阈值一致（30 秒，短歌一半）。
+  const scrobble = {
+    key: '',
+    track: null,
+    played: 0,
+    total: 0,
+    reported: false,
+  };
 
   /* ------------------------------ utils ------------------------------ */
 
@@ -90,7 +116,10 @@
 
   function img(url, size = 300) {
     if (!url) return PLACEHOLDER;
-    return '/api/img?url=' + encodeURIComponent(url) + '&size=' + size;
+    return (
+      '/api/img?url=' + encodeURIComponent(url) + '&size=' + size +
+      (apiToken ? '&token=' + encodeURIComponent(apiToken) : '')
+    );
   }
 
   let toastTimer = null;
@@ -103,7 +132,9 @@
   }
 
   async function api(path, opts = {}) {
-    const res = await fetch(path, Object.assign({ headers: {} }, opts));
+    const headers = Object.assign({}, opts.headers || {});
+    if (apiToken) headers['X-Sonisle-Token'] = apiToken;
+    const res = await fetch(path, Object.assign({}, opts, { headers }));
     let data = null;
     try {
       data = await res.json();
@@ -146,6 +177,7 @@
     if (track.extra && track.extra.mediaMid) params.set('mediaMid', track.extra.mediaMid);
     if (track.name) params.set('name', track.name);
     if (track.artists) params.set('artists', track.artists);
+    if (apiToken) params.set('token', apiToken);
     return '/api/stream?' + params.toString();
   }
 
@@ -962,6 +994,7 @@
 
   function startPlayback(track, meta) {
     state.failStreak = 0;
+    beginScrobble(track);
     const badge = $('#qualityBadge');
     badge.classList.add('show');
     badge.classList.remove('warn');
@@ -975,6 +1008,70 @@
     updateMediaSession();
     loadLyric(track);
     paintPlayer();
+  }
+
+  function trackScrobbleKey(track) {
+    return track ? platOf(track) + ':' + track.id : '';
+  }
+
+  function beginScrobble(track) {
+    if (!track) return;
+    const key = trackScrobbleKey(track);
+    if (scrobble.key !== key) {
+      scrobble.key = key;
+      scrobble.track = track;
+      scrobble.played = 0;
+      scrobble.reported = false;
+      scrobble.total = Math.max(0, Math.floor(Number(track.duration) / 1000) || 0);
+    }
+  }
+
+  async function sendScrobble(track, played, total) {
+    if (!track || platOf(track) !== 'netease') return false;
+    try {
+      const r = await api('/api/report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: track.id,
+          time: played,
+          total: total || undefined,
+          name: track.name || '',
+          artist: track.artists || '',
+          level: state.quality,
+        }),
+      });
+      return Boolean(r && r.ok);
+    } catch {
+      return false;
+    }
+  }
+
+  function tickScrobble() {
+    if (audio.paused || !scrobble.track) return;
+    if (scrobble.key !== trackScrobbleKey(state.current)) return;
+    if (scrobble.reported) return;
+    if (platOf(scrobble.track) !== 'netease') return;
+    scrobble.played += 1;
+    const actualTotal = isFinite(audio.duration) && audio.duration > 0
+      ? Math.floor(audio.duration)
+      : scrobble.total;
+    const total = actualTotal > 0 ? actualTotal : 0;
+    const threshold = total > 0 ? (total < 60 ? Math.max(5, Math.floor(total / 2)) : 30) : 30;
+    if (scrobble.played < threshold) return;
+    scrobble.reported = true;
+    const played = total > 0 ? Math.min(scrobble.played, total) : scrobble.played;
+    const track = scrobble.track;
+    // 上报失败时允许下一次 tick 重试，最多三次。
+    let attempts = 0;
+    const retry = async () => {
+      const ok = await sendScrobble(track, played, total);
+      if (!ok && attempts < 2) {
+        attempts += 1;
+        setTimeout(retry, 3000 * attempts);
+      }
+    };
+    retry();
   }
 
   async function findSubstitutes(track, opts = {}) {
@@ -1167,12 +1264,29 @@
   // 歌单属于网易云账号，其他平台的曲目没有对应的歌单体系，只能如实拒绝。
 
   // 设置的读取与写回。数值合法性由服务端把关，这里只做展示。
+  function applyUserSettings(s) {
+    if (!s || !s.ok) return;
+    state.settings.cacheLimit = s.cacheLimit;
+    state.settings.autoSkip = s.autoSkip;
+    const ui = s.ui && typeof s.ui === 'object' ? s.ui : state.settings.ui;
+    state.settings.ui = {
+      ...DEFAULT_UI_PREFS,
+      ...ui,
+      lyricOffsets: { ...(ui.lyricOffsets || {}) },
+    };
+    state.quality = state.settings.ui.quality || DEFAULT_UI_PREFS.quality;
+    state.volume = Number.isFinite(Number(state.settings.ui.volume))
+      ? Math.min(1, Math.max(0, Number(state.settings.ui.volume)))
+      : DEFAULT_UI_PREFS.volume;
+    state.repeat = state.settings.ui.repeat || DEFAULT_UI_PREFS.repeat;
+    state.shuffle = Boolean(state.settings.ui.shuffle);
+    audio.volume = state.volume;
+    audio.muted = state.volume === 0;
+  }
+
   async function loadUserSettings() {
     const s = await api('/api/settings').catch(() => null);
-    if (s && s.ok) {
-      state.settings.cacheLimit = s.cacheLimit;
-      state.settings.autoSkip = s.autoSkip;
-    }
+    applyUserSettings(s);
   }
 
   async function updateUserSettings(patch) {
@@ -1181,11 +1295,25 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...state.settings, ...patch }),
     }).catch(() => null);
-    if (s && s.ok) {
-      state.settings.cacheLimit = s.cacheLimit;
-      state.settings.autoSkip = s.autoSkip;
-    }
+    applyUserSettings(s);
     return s;
+  }
+
+  // 拖动音量时会连续触发 input，合并成一次落盘；其他离散设置也走这里。
+  let uiSaveTimer = null;
+  let pendingUiPatch = {};
+
+  function saveUiPreference(patch) {
+    state.settings.ui = { ...state.settings.ui, ...patch };
+    pendingUiPatch = { ...pendingUiPatch, ...patch };
+    if (uiSaveTimer) clearTimeout(uiSaveTimer);
+    uiSaveTimer = setTimeout(async () => {
+      uiSaveTimer = null;
+      const next = { ...state.settings.ui, ...pendingUiPatch };
+      pendingUiPatch = {};
+      const s = await updateUserSettings({ ui: next });
+      if (!s || !s.ok) toast('设置保存失败');
+    }, 250);
   }
 
   // 设置（对应安卓端 SettingsScreen）：版本、缓存、目录与关于。
@@ -1536,7 +1664,7 @@
       // 已下载未替换的更新也要提示，否则用户以为没生效。
       if (!info || !info.ok) return;
       if (!info.outdated && !info.pendingReady) return;
-      if (localStorage.getItem('sonisle.skipUpdate') === info.latest) return;
+      if (state.settings.ui.skipUpdate === info.latest) return;
       state.updateInfo = info;
       showUpdateBar(info);
     } catch {
@@ -1570,7 +1698,7 @@
 
   function dismissUpdate() {
     const info = state.updateInfo;
-    if (info && info.latest) localStorage.setItem('sonisle.skipUpdate', info.latest);
+    if (info && info.latest) saveUiPreference({ skipUpdate: info.latest });
     const bar = $('#updateBar');
     if (bar) bar.hidden = true;
   }
@@ -1590,7 +1718,7 @@
     state.lyricOffsetMs = 0;
     const key = lyricOffsetKey(song);
     if (key) {
-      const raw = Number(localStorage.getItem(key));
+      const raw = Number((state.settings.ui.lyricOffsets || {})[key]);
       if (Number.isFinite(raw)) {
         state.lyricOffsetMs = Math.max(-LYRIC_OFFSET_LIMIT, Math.min(LYRIC_OFFSET_LIMIT, raw));
       }
@@ -1601,8 +1729,10 @@
   function saveLyricOffset(song) {
     const key = lyricOffsetKey(song);
     if (!key) return;
-    if (state.lyricOffsetMs === 0) localStorage.removeItem(key);
-    else localStorage.setItem(key, String(state.lyricOffsetMs));
+    const offsets = { ...(state.settings.ui.lyricOffsets || {}) };
+    if (state.lyricOffsetMs === 0) delete offsets[key];
+    else offsets[key] = state.lyricOffsetMs;
+    saveUiPreference({ lyricOffsets: offsets });
   }
 
   function paintLyricOffset() {
@@ -1771,6 +1901,7 @@
     if (track.extra && track.extra.mediaMid) params.set('mediaMid', track.extra.mediaMid);
     if (track.name) params.set('name', track.name);
     if (track.artists) params.set('artists', track.artists);
+    if (apiToken) params.set('token', apiToken);
     const a = document.createElement('a');
     a.href = '/api/download?' + params.toString();
     a.download = '';
@@ -1854,7 +1985,7 @@
 
   const LIKES = {
     q: '',
-    tab: localStorage.getItem('sonisle.likesTab') || 'netease',
+    tab: 'netease',
     ne: { ids: [], songs: [], likedId: 0 },
     qq: { songs: [], error: '' },
     bili: { folders: [], error: '' },
@@ -2031,7 +2162,7 @@
   async function switchLikesTab(tab) {
     if (LIKES.tab === tab) return;
     LIKES.tab = tab;
-    localStorage.setItem('sonisle.likesTab', tab);
+    saveUiPreference({ likesTab: tab });
     const scroll = view().scrollTop;
     paintLikes();
     view().scrollTop = Math.min(scroll, 0);
@@ -2674,7 +2805,7 @@
 
     $('#btnShuffle').onclick = () => {
       state.shuffle = !state.shuffle;
-      localStorage.setItem('sonisle.shuffle', state.shuffle ? '1' : '0');
+      saveUiPreference({ shuffle: state.shuffle });
       $('#btnShuffle').classList.toggle('active', state.shuffle);
       toast(state.shuffle ? '随机播放已开启' : '随机播放已关闭');
     };
@@ -2688,7 +2819,7 @@
     }
     $('#btnRepeat').onclick = () => {
       state.repeat = state.repeat === 'off' ? 'all' : state.repeat === 'all' ? 'one' : 'off';
-      localStorage.setItem('sonisle.repeat', state.repeat);
+      saveUiPreference({ repeat: state.repeat });
       paintRepeat();
     };
     paintRepeat();
@@ -2714,7 +2845,7 @@
       state.volume = Number(vol.value) / 100;
       audio.volume = state.volume;
       audio.muted = state.volume === 0;
-      localStorage.setItem('sonisle.volume', String(state.volume));
+      saveUiPreference({ volume: state.volume });
       vol.style.setProperty('--p', state.volume * 100 + '%');
       paintVolumeIcon();
     });
@@ -2725,7 +2856,7 @@
     quality.value = state.quality;
     quality.onchange = () => {
       state.quality = quality.value;
-      localStorage.setItem('sonisle.quality', state.quality);
+      saveUiPreference({ quality: state.quality });
       toast('音质已切换为 ' + QUALITY_LABEL[state.quality]);
       if (state.current) {
         const t = audio.currentTime;
@@ -2937,13 +3068,26 @@
 
   /* ------------------------------ boot ------------------------------ */
 
-  bind();
-  setPlayIcon();
-  setSeekProgress();
-  $('#quality').value = state.quality;
-  window.__sonisle = { state, openSwap, showSourceDialog, playAll, loadAndPlay, paintPlayer, paintSubstitute, showSmsError };
-  api('/api/health')
-    .then((d) => { state.egressIp = (d && d.egressIp) || ''; })
-    .catch(() => {});
-  loadPlatforms().then(() => render());
+  (async () => {
+    // 桌面端把每次启动的随机令牌从 preload 取出来；纯网页版没有这一层。
+    if (window.sonisleHost && typeof window.sonisleHost.getApiToken === 'function') {
+      try {
+        apiToken = (await window.sonisleHost.getApiToken()) || '';
+      } catch {
+        apiToken = '';
+      }
+    }
+    await loadUserSettings();
+    LIKES.tab = state.settings.ui.likesTab || 'netease';
+    setInterval(tickScrobble, 1000);
+    bind();
+    setPlayIcon();
+    setSeekProgress();
+    $('#quality').value = state.quality;
+    window.__sonisle = { state, openSwap, showSourceDialog, playAll, loadAndPlay, paintPlayer, paintSubstitute, showSmsError };
+    api('/api/health')
+      .then((d) => { state.egressIp = (d && d.egressIp) || ''; })
+      .catch(() => {});
+    loadPlatforms().then(() => render());
+  })();
 })();

@@ -7,7 +7,8 @@
 // 注意：主进程是 CommonJS，这个文件必须用 module.exports，
 // 写成 ESM 会被 require 拒绝加载。
 const { spawn } = require('node:child_process')
-const { existsSync, readFileSync, writeFileSync } = require('node:fs')
+const { createHash } = require('node:crypto')
+const { existsSync, readFileSync, statSync, writeFileSync } = require('node:fs')
 const { dirname, join } = require('node:path')
 
 /**
@@ -21,6 +22,7 @@ const { dirname, join } = require('node:path')
  * 5. 删除脚本自身
  */
 function buildSwapScript({ pid, from, to, pendingFile }) {
+  const staged = to + '.new'
   return [
     '@echo off',
     'chcp 65001 >nul',
@@ -30,10 +32,19 @@ function buildSwapScript({ pid, from, to, pendingFile }) {
     '  timeout /t 1 /nobreak >nul',
     '  goto wait',
     ')',
-    `copy /Y "${from}" "${to}" >nul`,
+    // 先复制到同目录的新文件，再替换目标；复制失败时旧 exe 仍然完整。
+    `copy /Y "${from}" "${staged}" >nul`,
+    'if errorlevel 1 goto failed',
+    `move /Y "${staged}" "${to}" >nul`,
+    'if errorlevel 1 goto failed',
     `del "${from}" >nul 2>nul`,
     `if exist "${pendingFile}" del "${pendingFile}" >nul 2>nul`,
     `start "" "${to}"`,
+    'goto cleanup',
+    ':failed',
+    `del "${staged}" >nul 2>nul`,
+    `start "" "${to}"`,
+    ':cleanup',
     'del "%~f0" >nul 2>nul',
     '',
   ].join('\r\n')
@@ -48,6 +59,12 @@ function readPending(dataDir) {
     // 同样去掉 BOM，避免外部工具写出的 JSON 解析失败。
     const pending = JSON.parse(readFileSync(pendingFile, 'utf8').replace(/^\uFEFF/, ''))
     if (!pending || !pending.path || !existsSync(pending.path)) return null
+    // 下载时记录的哈希与大小；有记录就再核对一次，防止文件在等待退出期间损坏。
+    if (pending.bytes && statSync(pending.path).size !== Number(pending.bytes)) return null
+    if (pending.sha256) {
+      const digest = createHash('sha256').update(readFileSync(pending.path)).digest('hex')
+      if (digest.toLowerCase() !== String(pending.sha256).toLowerCase()) return null
+    }
     return { ...pending, pendingFile }
   } catch {
     return null

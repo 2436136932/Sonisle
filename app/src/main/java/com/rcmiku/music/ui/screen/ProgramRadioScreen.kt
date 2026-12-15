@@ -24,7 +24,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -56,7 +56,7 @@ fun ProgramRadioScreen(
     animatedContentScope: AnimatedContentScope
 ) {
 
-    val radioInfo by programRadioScreenViewModel.radioInfo.collectAsState()
+    val radioInfo by programRadioScreenViewModel.radioInfo.collectAsStateWithLifecycle()
     val radioList = programRadioScreenViewModel.radioList.collectAsLazyPagingItems()
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current

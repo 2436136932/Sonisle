@@ -30,7 +30,7 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -88,14 +88,14 @@ fun SearchScreen(
 
     var searchValue by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf(false) }
-    val searchType by searchViewModel.searchType.collectAsState()
-    val searchResults by searchViewModel.searchResults.collectAsState()
+    val searchType by searchViewModel.searchType.collectAsStateWithLifecycle()
+    val searchResults by searchViewModel.searchResults.collectAsStateWithLifecycle()
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
     val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
-    val searchHistoryState by searchViewModel.searchHistory.collectAsState(initial = emptyList())
-    val suggestKeywordResponseState by searchViewModel.suggestKeywordResponse.collectAsState()
+    val searchHistoryState by searchViewModel.searchHistory.collectAsStateWithLifecycle(initialValue = emptyList())
+    val suggestKeywordResponseState by searchViewModel.suggestKeywordResponse.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
     val haptics = LocalHapticFeedback.current

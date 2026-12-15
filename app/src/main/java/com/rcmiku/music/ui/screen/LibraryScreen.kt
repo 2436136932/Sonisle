@@ -25,7 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,9 +60,9 @@ fun LibraryScreen(
     libraryScreenViewModel: LibraryScreenViewModel = hiltViewModel()
 ) {
     val ncmCookie by rememberPreference(ncmCookieKey, "")
-    val userInfoBatchState by libraryScreenViewModel.userInfo.collectAsState()
-    val favoriteSongState by libraryScreenViewModel.favoriteSong.collectAsState()
-    val userPlaylists by libraryScreenViewModel.userPlaylists.collectAsState()
+    val userInfoBatchState by libraryScreenViewModel.userInfo.collectAsStateWithLifecycle()
+    val favoriteSongState by libraryScreenViewModel.favoriteSong.collectAsStateWithLifecycle()
+    val userPlaylists by libraryScreenViewModel.userPlaylists.collectAsStateWithLifecycle()
 
     LaunchedEffect(ncmCookie) {
         if (ncmCookie.isNotEmpty()) {

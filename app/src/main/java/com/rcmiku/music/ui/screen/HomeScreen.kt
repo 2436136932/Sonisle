@@ -31,7 +31,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,8 +78,8 @@ fun HomeScreen(
     sharedTransitionScope: SharedTransitionScope,
     animatedContentScope: AnimatedContentScope
 ) {
-    val recommendSongsState by homeScreenViewModel.recommendSongs.collectAsState()
-    val recommendPlaylistState by homeScreenViewModel.recommendPlaylist.collectAsState()
+    val recommendSongsState by homeScreenViewModel.recommendSongs.collectAsStateWithLifecycle()
+    val recommendPlaylistState by homeScreenViewModel.recommendPlaylist.collectAsStateWithLifecycle()
     val gridState = rememberLazyGridState()
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
@@ -92,7 +92,7 @@ fun HomeScreen(
     val state = rememberPullToRefreshState()
     var isRefreshing by remember { mutableStateOf(false) }
     val songIds by context.favoriteSongIdsDatastore.data.map { it.songIdsList }
-        .collectAsState(emptyList())
+        .collectAsStateWithLifecycle(emptyList())
     val coroutineScope = rememberCoroutineScope()
 
     val onRefresh: () -> Unit = {

@@ -14,4 +14,6 @@ contextBridge.exposeInMainWorld('sonisleHost', {
   clearBrowserCache: () => ipcRenderer.invoke('clear-browser-cache'),
   /** 取应用版本（与手机端一致）。 */
   getVersion: () => ipcRenderer.invoke('app-version'),
+  /** 取本次启动的本地接口令牌；只在本窗口的隔离上下文里可用。 */
+  getApiToken: () => ipcRenderer.invoke('api-token'),
 })

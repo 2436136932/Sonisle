@@ -4,16 +4,19 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
+import android.os.Parcel
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.C
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Player.REPEAT_MODE_ALL
 import androidx.media3.common.TrackSelectionParameters
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
@@ -61,6 +64,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -69,6 +73,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import kotlinx.coroutines.runBlocking
 import com.rcmiku.ncmapi.utils.CookieProvider
+import java.io.File
 
 @UnstableApi
 class PlaybackService : MediaSessionService() {
@@ -110,6 +115,10 @@ class PlaybackService : MediaSessionService() {
             .build()
 
     private val scope = CoroutineScope(Dispatchers.Main) + SupervisorJob()
+    private val ioScope = CoroutineScope(Dispatchers.IO) + SupervisorJob()
+    private var queueSaveJob: Job? = null
+    private val queueFile: File
+        get() = File(filesDir, "playback_queue.bin")
 
     @OptIn(UnstableApi::class)
     override fun onCreate() {
@@ -207,7 +216,32 @@ class PlaybackService : MediaSessionService() {
                 .buildUpon()
                 .setAudioOffloadPreferences(audioOffloadPreferences)
                 .build()
+        // 音频焦点与耳机拔出：来电/其他 App 播放时由 ExoPlayer 自动暂停或压低。
+        val audioAttributes = AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .build()
+        player.setAudioAttributes(audioAttributes, true)
+        player.setHandleAudioBecomingNoisy(true)
         player.repeatMode = REPEAT_MODE_ALL
+        player.addListener(object : Player.Listener {
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+                scheduleQueueSave(player)
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                scheduleQueueSave(player)
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                scheduleQueueSave(player)
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!isPlaying) scheduleQueueSave(player)
+            }
+        })
+        restoreQueue(player)
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(
                 PendingIntent.getActivity(
@@ -225,6 +259,11 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         scrobbleJob?.cancel()
+        queueSaveJob?.cancel()
+        mediaSession?.player?.let { player ->
+            val snapshot = captureQueue(player)
+            if (snapshot != null) writeQueueSnapshot(snapshot) else queueFile.delete()
+        }
         scope.cancel()
         mediaSession?.run {
             player.release()
@@ -236,11 +275,135 @@ class PlaybackService : MediaSessionService() {
 
     @OptIn(UnstableApi::class)
     override fun onTaskRemoved(rootIntent: Intent?) {
-        pauseAllPlayersAndStopSelf()
+        val player = mediaSession?.player
+        player?.let { scheduleQueueSave(it) }
+        // 正在播放时保留后台播放；暂停/停止状态下才结束服务。
+        if (player == null ||
+            !player.playWhenReady ||
+            player.playbackState == Player.STATE_IDLE ||
+            player.playbackState == Player.STATE_ENDED
+        ) {
+            pauseAllPlayersAndStopSelf()
+        }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =
         mediaSession
+
+    private data class QueueSnapshot(
+        val savedAt: Long,
+        val index: Int,
+        val position: Long,
+        val repeatMode: Int,
+        val shuffle: Boolean,
+        val items: List<Bundle>,
+    )
+
+    private data class RestoredQueue(
+        val index: Int,
+        val position: Long,
+        val repeatMode: Int,
+        val shuffle: Boolean,
+        val items: List<MediaItem>,
+    )
+
+    private fun captureQueue(player: Player): QueueSnapshot? {
+        if (player.mediaItemCount <= 0) return null
+        runCatching {
+            val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toBundle() }
+            return QueueSnapshot(
+                savedAt = System.currentTimeMillis(),
+                index = player.currentMediaItemIndex.coerceAtLeast(0),
+                position = player.currentPosition.coerceAtLeast(0),
+                repeatMode = player.repeatMode,
+                shuffle = player.shuffleModeEnabled,
+                items = items,
+            )
+        }
+        return null
+    }
+
+    private fun scheduleQueueSave(player: Player) {
+        val snapshot = captureQueue(player)
+        queueSaveJob?.cancel()
+        if (snapshot == null) {
+            // 用户清空队列时也要删掉旧快照，否则下次启动会把清掉的队列恢复回来。
+            queueSaveJob = ioScope.launch {
+                delay(500)
+                queueFile.delete()
+            }
+            return
+        }
+        queueSaveJob = ioScope.launch {
+            delay(500)
+            writeQueueSnapshot(snapshot)
+        }
+    }
+
+    private fun writeQueueSnapshot(snapshot: QueueSnapshot) {
+        val parcel = Parcel.obtain()
+        try {
+            parcel.writeLong(snapshot.savedAt)
+            parcel.writeInt(snapshot.index)
+            parcel.writeLong(snapshot.position)
+            parcel.writeInt(snapshot.repeatMode)
+            parcel.writeInt(if (snapshot.shuffle) 1 else 0)
+            parcel.writeInt(snapshot.items.size)
+            snapshot.items.forEach { parcel.writeBundle(it) }
+            val tmp = File(filesDir, "playback_queue.tmp")
+            tmp.writeBytes(parcel.marshall())
+            tmp.renameTo(queueFile)
+        } catch (_: Exception) {
+            // 队列保存失败不影响播放。
+        } finally {
+            parcel.recycle()
+        }
+    }
+
+    private fun readQueueSnapshot(): RestoredQueue? {
+        if (!queueFile.exists()) return null
+        return runCatching {
+            val bytes = queueFile.readBytes()
+            val parcel = Parcel.obtain()
+            try {
+                parcel.unmarshall(bytes, 0, bytes.size)
+                parcel.setDataPosition(0)
+                val savedAt = parcel.readLong()
+                // 平台直链会过期，太旧的队列不恢复，避免一打开就尝试播放失效地址。
+                if (System.currentTimeMillis() - savedAt > 24L * 60 * 60 * 1000) return null
+                val index = parcel.readInt()
+                val position = parcel.readLong()
+                val repeatMode = parcel.readInt()
+                val shuffle = parcel.readInt() != 0
+                val count = parcel.readInt()
+                if (count !in 1..2000) return null
+                val items = (0 until count).mapNotNull { parcel.readBundle(MediaItem::class.java.classLoader)?.let(MediaItem::fromBundle) }
+                if (items.size != count) return null
+                RestoredQueue(
+                    index = index.coerceIn(0, items.lastIndex),
+                    position = position.coerceAtLeast(0),
+                    repeatMode = repeatMode,
+                    shuffle = shuffle,
+                    items = items,
+                )
+            } finally {
+                parcel.recycle()
+            }
+        }.getOrNull()
+    }
+
+    private fun restoreQueue(player: Player) {
+        ioScope.launch {
+            val restored = readQueueSnapshot() ?: return@launch
+            withContext(Dispatchers.Main) {
+                if (player.mediaItemCount == 0) {
+                    player.setMediaItems(restored.items, restored.index, restored.position)
+                    player.repeatMode = restored.repeatMode
+                    player.shuffleModeEnabled = restored.shuffle
+                }
+            }
+        }
+    }
 
     fun updateCustomLayout() {
         mediaSession?.setCustomLayout(

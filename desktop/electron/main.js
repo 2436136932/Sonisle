@@ -6,12 +6,16 @@
 const { app, BrowserWindow, dialog, shell, ipcMain, session } = require('electron')
 const { spawn } = require('node:child_process')
 const { scheduleSwap } = require('./update-swap.js')
+const crypto = require('node:crypto')
 const net = require('node:net')
 const fs = require('node:fs')
 const http = require('node:http')
 const path = require('node:path')
 
 const isPackaged = app.isPackaged
+// 每次启动生成一个随机令牌，只交给本窗口的 preload 与内置服务。
+// 本机其他网页拿不到它，不能借 CORS 读写账号数据。
+const apiToken = crypto.randomBytes(24).toString('hex')
 
 // 取到的上游网页所在目录。打包后放在 resources/web。
 const webDir = isPackaged
@@ -68,7 +72,13 @@ function waitForHealth(port, timeoutMs = 30000) {
   return new Promise((resolve, reject) => {
     const tick = () => {
       const req = http.get(
-        { host: '127.0.0.1', port, path: '/api/health', timeout: 2000 },
+        {
+          host: '127.0.0.1',
+          port,
+          path: '/api/health',
+          timeout: 2000,
+          headers: { 'X-Sonisle-Token': apiToken },
+        },
         (res) => {
           res.resume()
           if (res.statusCode && res.statusCode < 500) return resolve()
@@ -137,6 +147,7 @@ function registerIpc() {
     return err ? { ok: false, error: err } : { ok: true, path: logDir }
   })
   ipcMain.handle('app-version', () => app.getVersion())
+  ipcMain.handle('api-token', () => apiToken)
 
   ipcMain.handle('open-data-folder', async () => {
     if (!lastDataDir) return { ok: false, error: '数据目录不可用' }
@@ -192,6 +203,7 @@ function startServer(port, dataDir) {
       ELECTRON_RUN_AS_NODE: '1',
       PORT: String(port),
       HOST: '127.0.0.1',
+      SONISLE_API_TOKEN: apiToken,
       DATA_DIR: dataDir,
       // 让界面与 /api/health 报出的版本与手机端一致。
       APP_VERSION: app.getVersion(),
@@ -229,6 +241,7 @@ function stopServer() {
 }
 
 async function createWindow(port, dataDir) {
+  const appBase = `http://127.0.0.1:${port}`
   mainWindow = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -271,13 +284,31 @@ async function createWindow(port, dataDir) {
     writeLog(`[renderer gone] reason=${details.reason} exitCode=${details.exitCode}`)
   })
 
-  // 外链一律交给系统浏览器，不在应用内开新窗口。
+  // 外链一律交给系统浏览器，不在应用内开新窗口；只放行 http/https。
+  const openExternalSafe = (rawUrl) => {
+    try {
+      const parsed = new URL(rawUrl)
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return
+      shell.openExternal(parsed.toString())
+    } catch {
+      /* 非法地址直接忽略 */
+    }
+  }
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    openExternalSafe(url)
     return { action: 'deny' }
   })
 
-  await mainWindow.loadURL(`http://127.0.0.1:${port}/`)
+  // 页面只能留在自己的本地 origin；普通链接跳转也交给系统浏览器。
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (targetUrl === appBase || targetUrl.startsWith(appBase + '/') || targetUrl.startsWith(appBase + '#')) {
+      return
+    }
+    event.preventDefault()
+    openExternalSafe(targetUrl)
+  })
+
+  await mainWindow.loadURL(`${appBase}/`)
   mainWindow.webContents.on('did-fail-load', () => {
     dialog.showErrorBox('页面加载失败', `无法连接内置服务（端口 ${port}）`)
   })

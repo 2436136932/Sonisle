@@ -4,6 +4,7 @@
 // 顺序错了（先 copy 再等进程退出）会导致覆盖失败，是最容易出问题的地方。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -24,11 +25,13 @@ test('脚本先等待进程退出再覆盖', () => {
 
 test('脚本覆盖后清理并重启新版本', () => {
   const s = buildSwapScript({ pid: 7, from: 'C:\\x\\n.exe', to: 'C:\\y\\o.exe', pendingFile: 'C:\\y\\p.json' })
-  const copy = s.indexOf('copy /Y "C:\\x\\n.exe" "C:\\y\\o.exe"')
+  const copy = s.indexOf('copy /Y "C:\\x\\n.exe" "C:\\y\\o.exe.new"')
+  const move = s.indexOf('move /Y "C:\\y\\o.exe.new" "C:\\y\\o.exe"')
   const delNew = s.indexOf('del "C:\\x\\n.exe"')
   const delPending = s.indexOf('if exist "C:\\y\\p.json" del')
   const start = s.indexOf('start "" "C:\\y\\o.exe"')
-  assert.ok(copy >= 0 && delNew > copy && delPending > delNew && start > delPending, '顺序必须是 覆盖→清理→重启')
+  assert.ok(copy >= 0 && move > copy && delNew > move && delPending > delNew && start > delPending,
+    '顺序必须是 复制到临时文件→替换→清理→重启')
 })
 
 test('路径含空格时仍被引号包住', () => {
@@ -66,6 +69,12 @@ test('pending.json 缺失或无效时视为无更新', () => {
     writeFileSync(join(updates, 'pending.json'), JSON.stringify({ path: real, version: '9.9.9' }), 'utf8')
     const got = readPending(dir)
     assert.ok(got && got.path === real && got.version === '9.9.9')
+
+    const digest = createHash('sha256').update('x').digest('hex')
+    writeFileSync(join(updates, 'pending.json'), JSON.stringify({ path: real, version: '9.9.9', sha256: digest, bytes: 1 }), 'utf8')
+    assert.ok(readPending(dir), '哈希和大小都对时接受')
+    writeFileSync(join(updates, 'pending.json'), JSON.stringify({ path: real, version: '9.9.9', sha256: '0'.repeat(64), bytes: 1 }), 'utf8')
+    assert.equal(readPending(dir), null, '哈希不符时拒绝替换')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

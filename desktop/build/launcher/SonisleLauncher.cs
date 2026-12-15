@@ -32,7 +32,21 @@ internal static class Launcher
         string appDir = Path.Combine(root, AppFolder);
         string appExe = Path.Combine(appDir, AppExeName);
         string marker = Path.Combine(appDir, MarkerName);
+        string backupDir = appDir + ".old";
+        string stagingDir = appDir + ".new";
         string version = Version();
+
+        // 上次更新若在“移走旧目录”之后、换入新目录之前被打断，先把旧目录恢复回来。
+        if (!Directory.Exists(appDir) && Directory.Exists(backupDir))
+        {
+            try { Directory.Move(backupDir, appDir); } catch { }
+        }
+        if (Directory.Exists(appDir))
+        {
+            // 已经有一套可用的应用目录时，清理上次残留的备份/临时解压目录。
+            try { if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true); } catch { }
+            try { if (Directory.Exists(stagingDir)) Directory.Delete(stagingDir, true); } catch { }
+        }
 
         if (!NeedsExtract(appExe, marker, version))
         {
@@ -102,22 +116,24 @@ internal static class Launcher
             Application.DoEvents();
             try
             {
-                // 旧版本残留先清掉，避免新旧的 dll 混在一起。
-                if (Directory.Exists(appDir))
+                // 新版本先完整解压到同级临时目录，成功后再切换目录。
+                // 这样解压中断时旧版本还在，不会出现“旧版已删、新版不完整”的状态。
+                string stagingDir = appDir + ".new";
+                string backupDir = appDir + ".old";
+                if (Directory.Exists(stagingDir))
                 {
                     try
                     {
-                        Directory.Delete(appDir, true);
+                        Directory.Delete(stagingDir, true);
                     }
                     catch (Exception)
                     {
-                        // 目录被占用通常意味着程序正在运行，此时不该继续覆盖。
                         throw new InvalidOperationException(
-                            "旧版本目录被占用，无法更新。请先完全退出 Sonisle 后重试。");
+                            "临时解压目录被占用，请先完全退出 Sonisle 后重试。");
                     }
                 }
 
-                Directory.CreateDirectory(appDir);
+                Directory.CreateDirectory(stagingDir);
 
                 using (Stream payload = Assembly.GetExecutingAssembly().GetManifestResourceStream(PayloadResource))
                 {
@@ -127,10 +143,24 @@ internal static class Launcher
                     {
                         int total = archive.Entries.Count;
                         int done = 0;
+                        long totalBytes = 0;
+                        foreach (ZipArchiveEntry entry in archive.Entries) totalBytes += entry.Length;
+                        try
+                        {
+                            long free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(root))).AvailableFreeSpace;
+                            if (free < totalBytes + 32L * 1024 * 1024)
+                            {
+                                throw new IOException("磁盘空间不足，需要约 " +
+                                    ((totalBytes + 32L * 1024 * 1024) / 1024 / 1024) + " MB 可用空间。");
+                            }
+                        }
+                        catch (IOException) { throw; }
+                        catch { /* 磁盘信息取不到时继续，由写入错误兜底 */ }
+
                         foreach (ZipArchiveEntry entry in archive.Entries)
                         {
                             done++;
-                            string target = Path.Combine(appDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
+                            string target = Path.Combine(stagingDir, entry.FullName.Replace('/', Path.DirectorySeparatorChar));
 
                             if (string.IsNullOrEmpty(entry.Name))
                             {
@@ -148,14 +178,36 @@ internal static class Launcher
                     }
                 }
 
-                File.WriteAllText(marker, version, new UTF8Encoding(false));
+                File.WriteAllText(Path.Combine(stagingDir, MarkerName), version, new UTF8Encoding(false));
+
+                // 完整的新目录已经就绪，再替换旧目录。
+                try
+                {
+                    if (Directory.Exists(appDir))
+                    {
+                        if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true);
+                        Directory.Move(appDir, backupDir);
+                    }
+                    Directory.Move(stagingDir, appDir);
+                }
+                catch (Exception)
+                {
+                    // 替换失败时把旧目录放回原位，保持可启动。
+                    if (!Directory.Exists(appDir) && Directory.Exists(backupDir))
+                    {
+                        try { Directory.Move(backupDir, appDir); } catch { }
+                    }
+                    throw new InvalidOperationException(
+                        "替换旧版本失败，请先完全退出 Sonisle 后重试。");
+                }
+                try { if (Directory.Exists(backupDir)) Directory.Delete(backupDir, true); } catch { }
             }
             catch (Exception ex)
             {
                 splash.Close();
                 MessageBox.Show(
                     "首次解压失败：" + ex.Message + "\r\n\r\n" +
-                    "可以手动删除 " + appDir + " 后重新运行，或改用安装版。",
+                    "旧版本仍在原位，可以重新运行 Sonisle 再试一次。",
                     "Sonisle",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error);

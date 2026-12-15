@@ -646,7 +646,49 @@ function createClient({ dataDir }) {
     return text;
   }
 
+  /**
+   * 听歌上报（与 Android ApiClient.scrobble 同协议）：
+   * 先发 startplay，再发 play，两条都必须是 200 才算成功。
+   */
+  async function scrobble(params) {
+    const id = need(params, 'id');
+    const sourceId = params.sourceid || id;
+    const common = {
+      id,
+      type: 'song',
+      mainsite: '1',
+      mainsiteWeb: '1',
+      content: `id=${sourceId}`,
+    };
+    const entries = [
+      { action: 'startplay', json: common },
+      {
+        action: 'play',
+        json: {
+          ...common,
+          download: 0,
+          end: 'playend',
+          sourceId,
+          time: Math.max(1, Number(params.time) || 1),
+          wifi: 0,
+          source: 'list',
+        },
+      },
+    ];
+    for (const entry of entries) {
+      const logs = JSON.stringify([entry]);
+      const text = await send(
+        { uri: '/api/feedback/weblog', enc: EAPI, data: { logs } },
+        { os: 'osx', domain: CLIENT_LOG_DOMAIN }
+      );
+      const body = JSON.parse(text);
+      if (body.code !== 200) throw new Error('Scrobble rejected: ' + text.slice(0, 300));
+    }
+    return JSON.stringify({ code: 200 });
+  }
+
   async function request(p, params = {}) {
+    if (p === '/scrobble/v1') return scrobble(params);
     const route = buildRoute(p, params);
     if (p !== '/playlist/subscribe') return send(route);
     // desktop endpoint first, web fallback (same as ApiClient.requestNetease)

@@ -17,6 +17,7 @@ import com.rcmiku.music.platform.PlatformManager
 import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.UserAgentUtil
 import com.rcmiku.music.utils.dataStore
+import com.rcmiku.music.utils.warmUpPreferences
 import com.rcmiku.ncmapi.api.UNBLOCK_BASE_URL
 import com.rcmiku.ncmapi.platform.PlatformId
 import com.rcmiku.ncmapi.utils.CookieKeys
@@ -71,6 +72,7 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
             )
         }
         installCrashLogger()
+        warmUpPreferences(this)
         PlayerController.init(this)
         FileProvider.init(cacheDir.resolve("ncm"))
         SongListUtil.init(filesDir.resolve("playlist"))

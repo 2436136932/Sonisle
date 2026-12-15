@@ -1,0 +1,82 @@
+[
+  {
+    "name": "exact",
+    "targetName": "晴天",
+    "targetArtist": "周杰伦",
+    "targetDuration": 269000,
+    "candName": "晴天",
+    "candDuration": 269000,
+    "strict": 100,
+    "loose": 100
+  },
+  {
+    "name": "bilibili title contains song and artist",
+    "targetName": "晴天",
+    "targetArtist": "周杰伦",
+    "targetDuration": 269000,
+    "candName": "【4K Hi-Res】晴天-周杰伦",
+    "candDuration": 269000,
+    "strict": 80,
+    "loose": 80
+  },
+  {
+    "name": "same artist different song",
+    "targetName": "晴天",
+    "targetArtist": "周杰伦",
+    "targetDuration": 269000,
+    "candName": "【4K修复】周杰伦 - 稻香",
+    "candDuration": 223000,
+    "strict": -1,
+    "loose": 50
+  },
+  {
+    "name": "long compilation rejected by duration",
+    "targetName": "你要的全拿走",
+    "targetArtist": "胡彦斌",
+    "targetDuration": 250000,
+    "candName": "华晨宇最新6首原创新歌【纯享合集】2021",
+    "candDuration": 3600000,
+    "strict": -1,
+    "loose": -1
+  },
+  {
+    "name": "long title penalty",
+    "targetName": "晴天",
+    "targetArtist": "周杰伦",
+    "targetDuration": 269000,
+    "candName": "【Hi-Res无损音质】晴天 周杰伦 故事的小黄花 完整版收藏级音质",
+    "candDuration": 269000,
+    "strict": 79,
+    "loose": 79
+  },
+  {
+    "name": "unknown duration allowed",
+    "targetName": "晴天",
+    "targetArtist": "周杰伦",
+    "targetDuration": 0,
+    "candName": "晴天",
+    "candDuration": 0,
+    "strict": 100,
+    "loose": 100
+  },
+  {
+    "name": "case and punctuation normalization",
+    "targetName": "Song A",
+    "targetArtist": "Artist B",
+    "targetDuration": 180000,
+    "candName": "song a - Artist B",
+    "candDuration": 180000,
+    "strict": 80,
+    "loose": 80
+  },
+  {
+    "name": "live version still contains title",
+    "targetName": "Song A",
+    "targetArtist": "Artist B",
+    "targetDuration": 180000,
+    "candName": "Song A (Live)",
+    "candDuration": 180000,
+    "strict": 50,
+    "loose": 50
+  }
+]

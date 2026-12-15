@@ -14,10 +14,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.media3.common.util.UnstableApi
-import com.rcmiku.music.extensions.init
 import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.playback.PlayerState
-import com.rcmiku.music.playback.state
 import com.rcmiku.music.ui.screen.MainScreen
 import com.rcmiku.music.ui.theme.JetMeloTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -42,12 +40,9 @@ class MainActivity : ComponentActivity() {
         }
         playerController = PlayerController
         setContent {
-            playerController.controller?.run {
-                if (playerState?.player !== this) {
-                    playerState?.dispose()
-                    init(applicationContext)
-                    playerState = state(applicationContext)
-                }
+            playerController.controller?.let {
+                val next = playerController.ensureState(applicationContext)
+                if (playerState !== next) playerState = next
             }
             JetMeloTheme {
                 CompositionLocalProvider(
@@ -72,12 +67,6 @@ class MainActivity : ComponentActivity() {
                 NOTIFICATION_PERMISSION_REQUEST_CODE
             )
         }
-    }
-
-    override fun onDestroy() {
-        playerState?.dispose()
-        playerState = null
-        super.onDestroy()
     }
 
 }

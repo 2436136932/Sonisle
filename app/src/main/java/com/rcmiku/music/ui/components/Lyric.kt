@@ -34,7 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -81,7 +81,7 @@ fun Lyric(
     val currentMediaId = playerState?.currentMediaItem?.mediaId
     val listState = rememberLazyListState()
     val coroutineScope = rememberCoroutineScope()
-    val lyric by lyricViewModel.lyric.collectAsState()
+    val lyric by lyricViewModel.lyric.collectAsStateWithLifecycle()
     val lrcLine = lyric?.lrc?.lyric?.parseLrc()
     var currentIndex by remember { mutableIntStateOf(0) }
     var autoScrollEnabled by remember { mutableStateOf(true) }
@@ -294,7 +294,7 @@ fun Lyric(
 
             // 没有歌词时说明原因，避免用户只看到一片空白。
             if (lrcLine == null) {
-                val hint by lyricViewModel.message.collectAsState()
+                val hint by lyricViewModel.message.collectAsStateWithLifecycle()
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center,

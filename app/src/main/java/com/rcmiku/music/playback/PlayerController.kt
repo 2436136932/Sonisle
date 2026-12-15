@@ -17,6 +17,12 @@ object PlayerController {
     private var controllerFuture: ListenableFuture<MediaController>? = null
     var controller by mutableStateOf<MediaController?>(null)
         private set
+    /**
+     * 界面状态与睡眠定时器挂在进程级对象上。
+     * Activity 因旋转/深色模式切换重建时复用同一个实例，定时器不会在界面上“消失”。
+     */
+    var playerState: PlayerState? = null
+        private set
 
     private val sessionToken: SessionToken by lazy {
         SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
@@ -39,6 +45,14 @@ object PlayerController {
                 }
     }
 
+    fun ensureState(context: Context): PlayerState? {
+        val current = controller ?: return playerState
+        val cached = playerState
+        if (cached != null && cached.player === current) return cached
+        cached?.dispose()
+        return current.state(context.applicationContext).also { playerState = it }
+    }
+
     /**
      * 等控制器连上再执行操作。
      *
@@ -56,4 +70,3 @@ object PlayerController {
         return controller
     }
 }
-
