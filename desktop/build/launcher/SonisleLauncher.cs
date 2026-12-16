@@ -50,7 +50,7 @@ internal static class Launcher
 
         if (!NeedsExtract(appExe, marker, version))
         {
-            return StartApp(appExe, appDir, root, args);
+            return StartApp(appExe, appDir, root, args, self);
         }
 
         // 两个进程同时解压会互相破坏，用命名互斥量串行化。
@@ -60,7 +60,7 @@ internal static class Launcher
             if (!mutex.WaitOne(TimeSpan.FromMinutes(10)))
             {
                 // 等不到就退化为直接用已有副本（可能是另一个进程刚解好）。
-                return StartApp(appExe, appDir, root, args);
+                return StartApp(appExe, appDir, root, args, self);
             }
             try
             {
@@ -76,7 +76,7 @@ internal static class Launcher
             }
         }
 
-        return StartApp(appExe, appDir, root, args);
+        return StartApp(appExe, appDir, root, args, self);
     }
 
     private static string Version()
@@ -220,7 +220,7 @@ internal static class Launcher
     /// 启动真正的应用。PORTABLE_EXECUTABLE_DIR 指向引导器所在目录，
     /// 应用据此把数据写在这里而不是 AppData。
     /// </summary>
-    private static int StartApp(string appExe, string appDir, string root, string[] args)
+    private static int StartApp(string appExe, string appDir, string root, string[] args, string launcherExe)
     {
         if (!File.Exists(appExe))
         {
@@ -237,6 +237,8 @@ internal static class Launcher
         psi.UseShellExecute = false;
         psi.EnvironmentVariables["PORTABLE_EXECUTABLE_DIR"] = root;
         psi.EnvironmentVariables["PORTABLE_EXECUTABLE_FILE"] = appExe;
+        // 应用更新时真正要替换的是这个外层便携 exe，而不是 Sonisle-app 里的 Electron 主体。
+        psi.EnvironmentVariables["SONISLE_LAUNCHER_FILE"] = launcherExe;
         if (args != null && args.Length > 0)
         {
             var sb = new StringBuilder();

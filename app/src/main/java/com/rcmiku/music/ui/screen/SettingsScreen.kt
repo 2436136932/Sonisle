@@ -44,6 +44,7 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,8 +89,7 @@ import com.rcmiku.music.ui.icons.VipUser
 import com.rcmiku.music.update.UpdateInfo
 import com.rcmiku.music.platform.PlatformManager
 import com.rcmiku.music.update.UpdateApi
-import com.rcmiku.music.update.ApkDownloadState
-import com.rcmiku.music.update.UpdateInstaller
+import com.rcmiku.music.update.UpdateManager
 import com.rcmiku.music.update.markUpdateSeen
 import com.rcmiku.music.update.openUpdatePage
 import com.rcmiku.music.ui.navigation.Screen
@@ -139,7 +139,7 @@ fun SettingsScreen(navController: NavHostController) {
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateResultMessage by remember { mutableStateOf<String?>(null) }
     var updateDialogInfo by remember { mutableStateOf<UpdateInfo?>(null) }
-    var updateDownloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
+    val updateDownloadState by UpdateManager.state.collectAsStateWithLifecycle()
 
     // 已登录的平台数量：从账号页返回后要能刷新，否则设置里的文案会停在旧状态。
     var loggedInPlatformCount by remember { mutableStateOf(0) }
@@ -277,6 +277,7 @@ fun SettingsScreen(navController: NavHostController) {
                                 onSuccess = { info ->
                                     if (info != null) {
                                         updateDialogInfo = info
+                                        UpdateManager.resume(context, info)
                                     } else {
                                         updateResultMessage = context.getString(R.string.update_up_to_date)
                                     }
@@ -542,32 +543,13 @@ fun SettingsScreen(navController: NavHostController) {
             onDismiss = {
                 coroutineScope.launch { context.markUpdateSeen(info.latestVersionName) }
                 updateDialogInfo = null
-                updateDownloadState = ApkDownloadState.Idle
             },
             onDownload = {
                 // 应用内直接下载并安装，不跳浏览器。
-                updateDownloadState = ApkDownloadState.Downloading(0, info.apkSizeBytes)
-                coroutineScope.launch {
-                    val started = UpdateInstaller.startDownload(context, info)
-                    if (started.isFailure) {
-                        updateDownloadState = ApkDownloadState.Failed(
-                            started.exceptionOrNull()?.message ?: "无法开始下载"
-                        )
-                        return@launch
-                    }
-                    updateDownloadState = UpdateInstaller.awaitDownload(
-                        context = context,
-                        downloadId = started.getOrThrow(),
-                        expectedBytes = info.apkSizeBytes,
-                        onProgress = { updateDownloadState = it },
-                    )
-                    context.markUpdateSeen(info.latestVersionName)
-                }
+                UpdateManager.startDownload(context, info)
             },
             onInstall = {
-                val ready = updateDownloadState as? ApkDownloadState.Ready
-                    ?: return@UpdateAvailableDialog
-                val result = UpdateInstaller.install(context, ready.file)
+                val result = UpdateManager.install(context)
                 if (result.isFailure) {
                     Toast.makeText(
                         context,

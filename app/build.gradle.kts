@@ -156,6 +156,7 @@ dependencies {
     implementation(libs.media3.database)
     implementation(libs.media3.datasource)
     implementation(libs.media3.session)
+    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.hilt.android)
     implementation(libs.androidx.hilt.navigation.compose)
     ksp(libs.hilt.compiler)

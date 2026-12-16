@@ -6,9 +6,12 @@ import com.rcmiku.ncmapi.platform.PlatformTrack
 import com.rcmiku.ncmapi.platform.PlaybackSource
 import com.rcmiku.ncmapi.utils.json
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import java.io.File
@@ -63,7 +66,25 @@ sealed interface DownloadState {
  * 只保存"已经成功拿到的完整音频"：试听片段、会员受限歌曲不会写入离线库，
  * 否则用户会以为下载成功却只能听 30 秒。
  */
-class OfflineRepository(private val context: Context) {
+class OfflineRepository private constructor(private val context: Context) {
+
+    companion object {
+        @Volatile
+        private var instance: OfflineRepository? = null
+
+        /** 全应用共用一份索引：歌曲菜单、离线页和下载任务看到的是同一组数据。 */
+        fun getInstance(context: Context): OfflineRepository {
+            instance?.let { return it }
+            return synchronized(this) {
+                instance ?: OfflineRepository(context.applicationContext).also { repo ->
+                    instance = repo
+                    repo.scope.launch { runCatching { repo.load() } }
+                }
+            }
+        }
+    }
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val dir: File
         get() = File(context.filesDir, "offline").apply { mkdirs() }
@@ -104,15 +125,18 @@ class OfflineRepository(private val context: Context) {
     suspend fun download(
         track: PlatformTrack,
         source: PlaybackSource.Full,
+        onProgress: (Int) -> Unit = {},
     ): Result<OfflineTrack> = withContext(Dispatchers.IO) {
         val safeName = buildFileName(track, source)
         val target = File(dir, safeName)
         val part = File(dir, "$safeName.part")
+        val previous = _tracks.value
         _downloadState.value = DownloadState.Running(track.name, 0)
         var savedTarget = false
         try {
             fetchToFile(source.url, part) { percent ->
                 _downloadState.value = DownloadState.Running(track.name, percent)
+                onProgress(percent)
             }
             val bytes = part.length()
             if (bytes <= 0) throw IOException("下载内容为空")
@@ -141,6 +165,7 @@ class OfflineRepository(private val context: Context) {
             _downloadState.value = DownloadState.Done(track.name)
             Result.success(entry)
         } catch (error: Exception) {
+            _tracks.value = previous
             if (savedTarget) target.delete()
             _downloadState.value = DownloadState.Failed(track.name, error.message ?: "下载失败")
             Result.failure(error)
@@ -152,8 +177,8 @@ class OfflineRepository(private val context: Context) {
         val updated = _tracks.value.filterNot {
             it.platformKey == track.platformKey && it.platformId == track.platformId
         }
-        _tracks.value = updated
         persist(updated)
+        _tracks.value = updated
     }
 
     suspend fun totalBytes(): Long = withContext(Dispatchers.IO) {

@@ -12,8 +12,10 @@ import coil3.request.CachePolicy
 import coil3.request.crossfade
 import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.constants.unblockBaseUrlKey
+import com.rcmiku.music.offline.OfflineRepository
 import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.platform.PlatformManager
+import com.rcmiku.music.update.UpdateManager
 import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.UserAgentUtil
 import com.rcmiku.music.utils.dataStore
@@ -72,8 +74,10 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
             )
         }
         installCrashLogger()
+        UpdateManager.onAppStart(this)
         warmUpPreferences(this)
         PlayerController.init(this)
+        OfflineRepository.getInstance(this)
         FileProvider.init(cacheDir.resolve("ncm"))
         SongListUtil.init(filesDir.resolve("playlist"))
         UserAgentProvider.init(UserAgentUtil.DEFAULT_USER_AGENT)

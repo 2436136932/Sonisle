@@ -94,6 +94,15 @@ fun UpdateAvailableDialog(
                         color = MaterialTheme.colorScheme.primary,
                     )
 
+                    ApkDownloadState.Verifying -> {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                        Text(
+                            text = stringResource(R.string.update_verifying),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+
                     is ApkDownloadState.Failed -> Text(
                         text = downloadState.message,
                         style = MaterialTheme.typography.bodySmall,
@@ -123,7 +132,7 @@ fun UpdateAvailableDialog(
                     }
                 }
 
-                downloading -> TextButton(onClick = {}, enabled = false) {
+                downloading || downloadState is ApkDownloadState.Verifying -> TextButton(onClick = {}, enabled = false) {
                     Text(stringResource(R.string.update_downloading_short))
                 }
 

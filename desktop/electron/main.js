@@ -148,6 +148,12 @@ function registerIpc() {
   })
   ipcMain.handle('app-version', () => app.getVersion())
   ipcMain.handle('api-token', () => apiToken)
+  ipcMain.handle('restart-for-update', () => {
+    if (!lastDataDir) return { ok: false, error: '数据目录不可用' }
+    // 让 IPC 先返回，再走正常退出流程：before-quit 会安排替换脚本。
+    setTimeout(() => app.quit(), 80)
+    return { ok: true }
+  })
 
   ipcMain.handle('open-data-folder', async () => {
     if (!lastDataDir) return { ok: false, error: '数据目录不可用' }
@@ -175,10 +181,15 @@ function registerIpc() {
  * Windows 不允许覆盖运行中的程序，所以下载好的新版本先放在 updates/，
  * 这里起一个极小的批处理，等本进程退出后再覆盖并重新启动。
  */
+let updateScheduled = false
 function scheduleUpdateOnExit() {
+  // before-quit 可能被多次触发（例如重复点击重启按钮）；只安排一次替换。
+  if (updateScheduled) return
+  updateScheduled = true
   try {
-    // 便携版跑在临时目录里，真正要替换的是用户存放的那份 exe。
-    const target = process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
+    // 真正要替换的是用户目录里的外层便携 exe，而不是 Sonisle-app 里的 Electron 主体。
+    const target = resolveLauncherTarget()
+    writeLog(`update: launcher target=${target}`)
     scheduleSwap({
       dataDir: lastDataDir,
       target,
@@ -188,6 +199,44 @@ function scheduleUpdateOnExit() {
   } catch (err) {
     writeLog(`update schedule failed: ${err && err.message}`)
   }
+}
+
+/**
+ * 找到用户目录里的外层便携版 exe。
+ *
+ * 新引导器会通过 SONISLE_LAUNCHER_FILE 精确传入；从 3.9.5 及更早版本升级时
+ * 还没有这个变量，只能按“与当前应用版本同名的 Sonisle-x.y.z.exe”优先匹配，
+ * 再退回目录里唯一的 exe，避免把下载的便携包覆盖进 Sonisle-app。
+ */
+function resolveLauncherTarget() {
+  const explicit = process.env.SONISLE_LAUNCHER_FILE
+  if (explicit && fs.existsSync(explicit)) return explicit
+  const root = process.env.PORTABLE_EXECUTABLE_DIR
+  if (root) {
+    try {
+      const exes = fs
+        .readdirSync(root)
+        .filter((name) => /\.exe$/i.test(name))
+        .map((name) => ({ name, path: path.join(root, name) }))
+        .filter((entry) => {
+          try {
+            return fs.statSync(entry.path).isFile()
+          } catch {
+            return false
+          }
+        })
+      const exact = exes.find(
+        (entry) => entry.name.toLowerCase() === `sonisle-${app.getVersion()}.exe`.toLowerCase()
+      )
+      if (exact) return exact.path
+      const tagged = exes.find((entry) => /^sonisle.*\.exe$/i.test(entry.name))
+      if (tagged) return tagged.path
+      if (exes.length === 1) return exes[0].path
+    } catch {
+      /* 目录不可读时退回旧逻辑 */
+    }
+  }
+  return process.env.PORTABLE_EXECUTABLE_FILE || process.execPath
 }
 
 function startServer(port, dataDir) {

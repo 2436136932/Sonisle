@@ -12,6 +12,7 @@ import androidx.compose.runtime.setValue
 import androidx.media3.common.C
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Player.REPEAT_MODE_ALL
@@ -47,6 +48,7 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.constants.audioQualityKey
 import com.rcmiku.music.constants.use40DpIconKey
 import com.rcmiku.music.constants.userIdKye
+import com.rcmiku.music.platform.EXTRA_PLATFORM_KEY
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.updateMediaItemUri
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
@@ -57,6 +59,7 @@ import com.rcmiku.music.utils.reportLikeFailure
 import com.rcmiku.ncmapi.utils.DebugLog
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.player.SongLevel
+import com.rcmiku.ncmapi.platform.PlatformId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
@@ -114,6 +117,13 @@ class PlaybackService : MediaSessionService() {
             .setSessionCommand(MediaSessionConstants.CommandToggleShuffle)
             .build()
 
+    private val sleepTimerButton: CommandButton
+        get() = CommandButton.Builder(ICON_UNDEFINED)
+            .setCustomIconResId(R.drawable.ic_sleep_timer)
+            .setDisplayName("cancel_sleep_timer")
+            .setSessionCommand(MediaSessionConstants.CommandCancelSleepTimer)
+            .build()
+
     private val scope = CoroutineScope(Dispatchers.Main) + SupervisorJob()
     private val ioScope = CoroutineScope(Dispatchers.IO) + SupervisorJob()
     private var queueSaveJob: Job? = null
@@ -124,12 +134,7 @@ class PlaybackService : MediaSessionService() {
     override fun onCreate() {
         super.onCreate()
         setMediaNotificationProvider(
-            DefaultMediaNotificationProvider(
-                this,
-                { 2000 },
-                DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
-                DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID
-            ).apply {
+            PlatformNotificationProvider(this).apply {
                 setSmallIcon(R.drawable.ic_music_note)
             }
         )
@@ -255,11 +260,15 @@ class PlaybackService : MediaSessionService() {
         observeIconPreference()
         observeFavoriteSongIds()
         observeScrobble(player)
+        PlayerController.sleepTimerChangedListener = { updateCustomLayout() }
     }
 
     override fun onDestroy() {
         scrobbleJob?.cancel()
         queueSaveJob?.cancel()
+        if (PlayerController.sleepTimerChangedListener != null) {
+            PlayerController.sleepTimerChangedListener = null
+        }
         mediaSession?.player?.let { player ->
             val snapshot = captureQueue(player)
             if (snapshot != null) writeQueueSnapshot(snapshot) else queueFile.delete()
@@ -305,6 +314,7 @@ class PlaybackService : MediaSessionService() {
         val repeatMode: Int,
         val shuffle: Boolean,
         val items: List<MediaItem>,
+        val stale: Boolean,
     )
 
     private fun captureQueue(player: Player): QueueSnapshot? {
@@ -369,8 +379,6 @@ class PlaybackService : MediaSessionService() {
                 parcel.unmarshall(bytes, 0, bytes.size)
                 parcel.setDataPosition(0)
                 val savedAt = parcel.readLong()
-                // 平台直链会过期，太旧的队列不恢复，避免一打开就尝试播放失效地址。
-                if (System.currentTimeMillis() - savedAt > 24L * 60 * 60 * 1000) return null
                 val index = parcel.readInt()
                 val position = parcel.readLong()
                 val repeatMode = parcel.readInt()
@@ -379,12 +387,15 @@ class PlaybackService : MediaSessionService() {
                 if (count !in 1..2000) return null
                 val items = (0 until count).mapNotNull { parcel.readBundle(MediaItem::class.java.classLoader)?.let(MediaItem::fromBundle) }
                 if (items.size != count) return null
+                // 超过 24 小时后平台直链可能已经过期：保留队列列表，但从头开始，不恢复旧进度。
+                val stale = System.currentTimeMillis() - savedAt > 24L * 60 * 60 * 1000
                 RestoredQueue(
-                    index = index.coerceIn(0, items.lastIndex),
-                    position = position.coerceAtLeast(0),
+                    index = if (stale) 0 else index.coerceIn(0, items.lastIndex),
+                    position = if (stale) 0L else position.coerceAtLeast(0),
                     repeatMode = repeatMode,
                     shuffle = shuffle,
                     items = items,
+                    stale = stale,
                 )
             } finally {
                 parcel.recycle()
@@ -400,20 +411,38 @@ class PlaybackService : MediaSessionService() {
                     player.setMediaItems(restored.items, restored.index, restored.position)
                     player.repeatMode = restored.repeatMode
                     player.shuffleModeEnabled = restored.shuffle
+                    player.prepare()
+                    val title = restored.items.getOrNull(restored.index)
+                        ?.mediaMetadata?.title?.toString().orEmpty()
+                    PlaybackRestore.publish(
+                        RestorePrompt(
+                            index = restored.index,
+                            positionMs = restored.position,
+                            stale = restored.stale,
+                            title = title,
+                        )
+                    )
                 }
             }
         }
     }
 
     fun updateCustomLayout() {
-        mediaSession?.setCustomLayout(
-            ImmutableList.of(
-                // 平台曲目的 mediaId 是 "qq:xxx" / "bilibili:BVxxx" 这种带前缀的字符串，
-                // 直接 toLong() 会抛 NumberFormatException 并崩溃。必须用 toLongOrNull()。
-                if (favoriteSongIds.contains(mediaSession?.player?.currentMediaItem?.mediaId?.toLongOrNull())) favoriteButtonOn else favoriteButton,
-                if (mediaSession?.player?.shuffleModeEnabled != false) shuffleButtonOn else shuffleButton
-            )
+        val buttons = mutableListOf<CommandButton>()
+        // 平台曲目的 mediaId 是 "qq:xxx" / "bilibili:BVxxx" 这种带前缀的字符串，
+        // 直接 toLong() 会抛 NumberFormatException 并崩溃。必须用 toLongOrNull()。
+        buttons.add(
+            if (favoriteSongIds.contains(mediaSession?.player?.currentMediaItem?.mediaId?.toLongOrNull())) {
+                favoriteButtonOn
+            } else {
+                favoriteButton
+            }
         )
+        buttons.add(if (mediaSession?.player?.shuffleModeEnabled != false) shuffleButtonOn else shuffleButton)
+        if (PlayerController.playerState?.isSleepTimerSet == true) {
+            buttons.add(sleepTimerButton)
+        }
+        mediaSession?.setCustomLayout(ImmutableList.copyOf(buttons))
     }
 
     override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
@@ -652,6 +681,7 @@ class PlaybackService : MediaSessionService() {
                     MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
                         .add(MediaSessionConstants.CommandToggleLike)
                         .add(MediaSessionConstants.CommandToggleShuffle)
+                        .add(MediaSessionConstants.CommandCancelSleepTimer)
                         .build()
                 )
                 .build()
@@ -674,7 +704,37 @@ class PlaybackService : MediaSessionService() {
                 }
                 return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
             }
+            if (customCommand.customAction == MediaSessionConstants.ACTION_CANCEL_SLEEP_TIMER) {
+                PlayerController.cancelSleepTimer()
+                updateCustomLayout()
+                return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+            }
             return super.onCustomCommand(session, controller, customCommand, args)
+        }
+    }
+}
+
+/**
+ * 通知栏文案：在歌手名后追加当前音源平台。
+ * 平台写入 MediaItem 的 extras（platformKey），不改变界面里显示的歌手字段。
+ */
+private class PlatformNotificationProvider(context: android.content.Context) :
+    DefaultMediaNotificationProvider(
+        context,
+        NotificationIdProvider { 2000 },
+        DefaultMediaNotificationProvider.DEFAULT_CHANNEL_ID,
+        DefaultMediaNotificationProvider.DEFAULT_CHANNEL_NAME_RESOURCE_ID,
+    ) {
+
+    override fun getNotificationContentText(metadata: MediaMetadata): CharSequence? {
+        val artist = metadata.artist
+        val platform = metadata.extras
+            ?.getString(EXTRA_PLATFORM_KEY)
+            ?.let { PlatformId.fromKey(it)?.displayName }
+        return when {
+            !platform.isNullOrBlank() && !artist.isNullOrBlank() -> "$artist · $platform"
+            !platform.isNullOrBlank() -> platform
+            else -> artist
         }
     }
 }

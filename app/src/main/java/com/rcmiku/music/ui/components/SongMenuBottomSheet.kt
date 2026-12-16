@@ -1,6 +1,7 @@
 package com.rcmiku.music.ui.components
 
 import android.content.Intent
+import android.widget.Toast
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +52,7 @@ import com.rcmiku.music.extensions.addToPlaylist
 import com.rcmiku.music.extensions.insertToPlaylist
 import com.rcmiku.music.ui.icons.Album
 import com.rcmiku.music.ui.icons.Artist
+import com.rcmiku.music.ui.icons.Download
 import com.rcmiku.music.ui.icons.Favorite
 import com.rcmiku.music.ui.icons.FavoriteFill
 import com.rcmiku.music.ui.icons.PlaylistAdd
@@ -66,6 +68,10 @@ import com.rcmiku.music.utils.reportLikeFailure
 import com.rcmiku.music.utils.toCoverImageUrl
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.model.Song
+import com.rcmiku.ncmapi.platform.PlatformId
+import com.rcmiku.ncmapi.platform.PlatformTrack
+import com.rcmiku.music.offline.EnqueueResult
+import com.rcmiku.music.offline.OfflineDownloadQueue
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
@@ -305,6 +311,43 @@ fun SongMenuBottomSheet(
                                 .fillMaxWidth()
                                 .height(64.dp)
                                 .clickable {
+                                    song?.let { current ->
+                                        val result = OfflineDownloadQueue.enqueue(context, current.toPlatformTrack())
+                                        val message = when (result) {
+                                            EnqueueResult.QUEUED -> R.string.offline_queued
+                                            EnqueueResult.ALREADY_DOWNLOADED -> R.string.offline_already_downloaded
+                                            EnqueueResult.ALREADY_QUEUED -> R.string.offline_already_queued
+                                            EnqueueResult.FAILED -> R.string.offline_enqueue_failed
+                                        }
+                                        Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+                                    }
+                                    onDismiss()
+                                },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Download,
+                                contentDescription = null,
+                                Modifier.padding(horizontal = 12.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.offline_download),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
+                    }
+                }
+
+                item {
+                    Card(
+                        shape = RoundedCornerShape(8.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(64.dp)
+                                .clickable {
                                     song?.id?.let { songId ->
                                         scope.launch {
                                             val like = songId !in songIds
@@ -405,3 +448,15 @@ fun SongMenuBottomSheet(
         }, openBottomSheet = openSongListBottomSheet)
     }
 }
+
+private fun Song.toPlatformTrack() = PlatformTrack(
+    platform = PlatformId.NETEASE,
+    platformId = id.toString(),
+    name = name,
+    artists = ar.joinToString(" / ") { it.name },
+    album = al.name,
+    albumId = al.id.toString(),
+    coverUrl = al.picUrl,
+    durationMs = dt,
+    isVip = fee == 1,
+)

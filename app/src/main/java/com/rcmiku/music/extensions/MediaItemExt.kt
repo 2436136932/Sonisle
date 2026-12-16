@@ -13,6 +13,7 @@ import com.rcmiku.music.utils.toCoverImageUrl
 import com.rcmiku.ncmapi.model.CloudSong
 import com.rcmiku.ncmapi.model.Radio
 import com.rcmiku.ncmapi.model.Song
+import com.rcmiku.ncmapi.platform.PlatformId
 import com.rcmiku.ncmapi.utils.json
 
 private fun Song.encodeUri(): String {
@@ -50,6 +51,7 @@ fun Song.toMediaItem(sourceId: Long = 0L, sourceName: String = "list") =
                     putLong(MediaSessionConstants.EXTRA_SOURCE_ID, sourceId)
                     putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
                     putLong(MediaSessionConstants.EXTRA_DURATION_MS, dt)
+                    putString("platformKey", PlatformId.NETEASE.key)
                 })
                 .build()
         )
@@ -63,6 +65,7 @@ fun List<Song>.toMediaItemList(sourceId: Long = 0L, sourceName: String = "list")
             putLong(MediaSessionConstants.EXTRA_SOURCE_ID, sourceId)
             putString(MediaSessionConstants.EXTRA_SOURCE_NAME, sourceName)
             putLong(MediaSessionConstants.EXTRA_DURATION_MS, song.dt)
+            putString("platformKey", PlatformId.NETEASE.key)
         }
         MediaItem.Builder()
             .setUri(song.encodeUri())
@@ -94,6 +97,7 @@ fun List<CloudSong>.toCloudSongMediaItemList(uid: Long) =
                     .setExtras(Bundle().apply {
                         putString(MediaSessionConstants.EXTRA_SOURCE_NAME, "cloud")
                         putLong(MediaSessionConstants.EXTRA_DURATION_MS, cloudSong.simpleSong.dt)
+                        putString("platformKey", PlatformId.NETEASE.key)
                     })
                     .build()
             )
@@ -114,6 +118,7 @@ fun List<Radio>.toRadioMediaItemList() =
                         putLong(MediaSessionConstants.EXTRA_SOURCE_ID, radio.id)
                         putString(MediaSessionConstants.EXTRA_SOURCE_NAME, "radio")
                         putLong(MediaSessionConstants.EXTRA_DURATION_MS, radio.mainSong.duration)
+                        putString("platformKey", PlatformId.NETEASE.key)
                     })
                     .build()
             )

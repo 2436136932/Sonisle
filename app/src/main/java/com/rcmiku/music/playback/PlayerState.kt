@@ -116,6 +116,7 @@ internal class PlayerStateImpl(
 
     override fun startTimer(time: Long) {
         isSleepTimerSet = true
+        PlayerController.notifySleepTimerChanged()
         countDownTimer?.cancel()
         countDownTimer = object : CountDownTimer(time * 1000L, 1000) {
             override fun onTick(millisUntilFinished: Long) {
@@ -125,14 +126,17 @@ internal class PlayerStateImpl(
             override fun onFinish() {
                 isSleepTimerSet = false
                 player.pause()
+                PlayerController.notifySleepTimerChanged()
             }
         }
         countDownTimer?.start()
     }
 
     override fun cancelTimer() {
+        val wasSet = isSleepTimerSet
         isSleepTimerSet = false
         countDownTimer?.cancel()
+        if (wasSet) PlayerController.notifySleepTimerChanged()
     }
 
     override var timeline: Timeline by mutableStateOf(player.currentTimeline)

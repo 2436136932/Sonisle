@@ -47,9 +47,16 @@
 <div class="app">
   <div class="update-bar" id="updateBar" hidden>
     <span class="ub-text" id="ubText">发现新版本</span>
+    <button class="ub-btn ub-primary" id="ubRestart" type="button" hidden>立即重启更新</button>
     <button class="ub-btn ub-primary" id="ubDownload" type="button">下载</button>
     <button class="ub-btn" id="ubPage" type="button">发布页</button>
     <button class="ub-btn" id="ubClose" type="button">稍后</button>
+  </div>
+  <div class="update-bar resume-bar" id="resumeBar" hidden>
+    <span class="ub-text" id="resumeText">继续上次播放？</span>
+    <button class="ub-btn ub-primary" id="ubResume" type="button">继续播放</button>
+    <button class="ub-btn" id="ubRestartQueue" type="button">从头播放</button>
+    <button class="ub-btn" id="ubDismissResume" type="button">忽略</button>
   </div>
 
   <div class="song-menu" id="songMenu" hidden>
@@ -192,6 +199,10 @@
       <button class="text-btn" id="btnClearQueue">清空</button>
       <button class="icon-btn small" id="btnCloseQueue"><svg><use href="#i-close"/></svg></button>
     </div>
+  </div>
+  <div class="queue-tools">
+    <input class="q-search" id="queueSearch" type="search" placeholder="搜索队列里的歌曲" autocomplete="off" />
+    <button class="text-btn" id="btnClearMatched" type="button">清除匹配</button>
   </div>
   <div class="drawer-body" id="queueList"></div>
 </div>

@@ -24,6 +24,21 @@ object PlayerController {
     var playerState: PlayerState? = null
         private set
 
+    /** PlaybackService 注册：睡眠定时状态变化时刷新通知栏按钮。 */
+    var sleepTimerChangedListener: (() -> Unit)? = null
+
+    fun notifySleepTimerChanged() {
+        sleepTimerChangedListener?.invoke()
+    }
+
+    /** 通知栏“关闭睡眠定时”入口；没有设置定时时返回 false。 */
+    fun cancelSleepTimer(): Boolean {
+        val state = playerState ?: return false
+        if (!state.isSleepTimerSet) return false
+        state.cancelTimer()
+        return true
+    }
+
     private val sessionToken: SessionToken by lazy {
         SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
     }

@@ -74,6 +74,11 @@ object UpdateApi {
             it.state == "uploaded" && it.name.endsWith(".apk", ignoreCase = true)
         }
         check(apk != null) { "Release has no published APK" }
+        // 安装包必须附带校验文件；缺少时宁可报错，也不下载一个没有完整性基线的包。
+        val shaAsset = release.assets.firstOrNull {
+            it.state == "uploaded" && it.name.equals("${apk.name}.sha256", ignoreCase = true)
+        }
+        check(shaAsset != null) { "Release has no APK checksum" }
 
         // 下载地址固定拼在本项目发布路径上，不直接采用响应里的任意 URL。
         return UpdateInfo(
@@ -83,6 +88,7 @@ object UpdateApi {
             releasePageUrl = "$PROJECT_PAGE/releases/tag/${release.tagName}",
             apkUrl = "$PROJECT_PAGE/releases/download/${release.tagName}/${apk.name}",
             apkSizeBytes = apk.size,
+            apkSha256Url = "$PROJECT_PAGE/releases/download/${release.tagName}/${shaAsset.name}",
         )
     }
 }
@@ -107,6 +113,7 @@ internal data class ReleaseVersion(val major: Int, val minor: Int, val patch: In
     }
 }
 
+@Serializable
 data class UpdateInfo(
     val currentVersionName: String,
     val latestVersionName: String,
@@ -115,6 +122,8 @@ data class UpdateInfo(
     /** 应用内直接下载这个地址，不需要跳浏览器。 */
     val apkUrl: String = "",
     val apkSizeBytes: Long = 0,
+    /** Release 里的 `.apk.sha256` 地址；下载完成后据此核对安装包。 */
+    val apkSha256Url: String = "",
 ) {
     val formattedSize: String?
         get() = when {

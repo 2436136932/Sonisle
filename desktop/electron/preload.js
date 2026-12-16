@@ -16,4 +16,6 @@ contextBridge.exposeInMainWorld('sonisleHost', {
   getVersion: () => ipcRenderer.invoke('app-version'),
   /** 取本次启动的本地接口令牌；只在本窗口的隔离上下文里可用。 */
   getApiToken: () => ipcRenderer.invoke('api-token'),
+  /** 退出应用，让退出后的替换脚本应用已下载的更新并自动重启。 */
+  restartForUpdate: () => ipcRenderer.invoke('restart-for-update'),
 })

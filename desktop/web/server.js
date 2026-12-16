@@ -195,8 +195,8 @@ function readBody(req, limit = 64 * 1024) {
   });
 }
 
-async function readJsonBody(req) {
-  const raw = await readBody(req);
+async function readJsonBody(req, limit = 64 * 1024) {
+  const raw = await readBody(req, limit);
   if (!raw) return {};
   try {
     return JSON.parse(raw);
@@ -216,6 +216,7 @@ const cache = new Map();
 /* ------------------------------------------------------------------ */
 
 const SETTINGS_FILE = path.join(DATA_DIR, 'settings.json');
+const PLAYBACK_FILE = path.join(DATA_DIR, 'playback.json');
 // 与安卓端对应的两个可调项：缓存条目上限、无法播放时是否自动跳过。
 const DEFAULT_UI_SETTINGS = {
   quality: 'exhigh',
@@ -714,6 +715,47 @@ async function cellphoneLogin({ phone, countrycode, captcha, md5_password, kind 
   };
 }
 
+/** 已下载待替换状态；即使 Release 接口暂时不可达也要能提示。 */
+function readUpdatePendingStatus() {
+  const pendingFile = path.join(DATA_DIR, 'updates', 'pending.json');
+  let pendingReady = false;
+  let pendingInfo = null;
+  let replaceError = '';
+  try {
+    if (fs.existsSync(pendingFile)) {
+      // 去掉可能的 BOM：外部工具写出的 JSON 常带它，JSON.parse 会直接报错。
+      const raw = fs.readFileSync(pendingFile, 'utf8').replace(/^\uFEFF/, '');
+      const pd = JSON.parse(raw);
+      pendingReady = Boolean(
+        pd &&
+        pd.path &&
+        fs.existsSync(pd.path) &&
+        (!pd.bytes || fs.statSync(pd.path).size === Number(pd.bytes))
+      );
+      if (pendingReady) {
+        pendingInfo = {
+          version: String(pd.version || ''),
+          name: String(pd.name || path.basename(pd.path)),
+          bytes: Number(pd.bytes || 0),
+        };
+        // 退出后的替换失败时，脚本会把原因写进 update-error.log 并保留 pending.json。
+        // 只有错误日志比 pending.json 更新，才把它当成这一次替换的失败原因。
+        const logFile = path.join(DATA_DIR, 'logs', 'update-error.log');
+        if (fs.existsSync(logFile) &&
+            fs.statSync(logFile).mtimeMs >= fs.statSync(pendingFile).mtimeMs) {
+          const lines = fs.readFileSync(logFile, 'utf8').trim().split(/\r?\n/).filter(Boolean);
+          replaceError = (lines[lines.length - 1] || '').slice(0, 300);
+        }
+      }
+    }
+  } catch {
+    pendingReady = false;
+    pendingInfo = null;
+    replaceError = '';
+  }
+  return { pendingReady, pending: pendingInfo, replaceError };
+}
+
 async function handleApi(req, res, url) {
   const route = url.pathname.replace(/^\/api/, '');
   const p = url.searchParams;
@@ -752,23 +794,7 @@ async function handleApi(req, res, url) {
 
         // 已下载但还没替换的情况要单独说：应用被强杀时 before-quit 不执行，
         // 替换会一直悬着，此时报「已是最新」等于骗人。
-        const pendingFile = path.join(DATA_DIR, 'updates', 'pending.json');
-        let pendingReady = false;
-        try {
-          if (fs.existsSync(pendingFile)) {
-            // 去掉可能的 BOM：外部工具写出的 JSON 常带它，JSON.parse 会直接报错。
-            const raw = fs.readFileSync(pendingFile, 'utf8').replace(/^\uFEFF/, '');
-            const pd = JSON.parse(raw);
-            pendingReady = Boolean(
-              pd &&
-              pd.path &&
-              fs.existsSync(pd.path) &&
-              (!pd.bytes || fs.statSync(pd.path).size === Number(pd.bytes))
-            );
-          }
-        } catch {
-          pendingReady = false;
-        }
+        const { pendingReady, pending: pendingInfo, replaceError } = readUpdatePendingStatus();
 
         return sendJson(res, 200, {
           ok: true,
@@ -777,13 +803,22 @@ async function handleApi(req, res, url) {
           outdated: newer,
           hasUpdate: !!(asset && newer),
           pendingReady,
+          pending: pendingInfo,
+          replaceError,
           notes: release.body || '',
           pageUrl: release.html_url || '',
           asset: asset ? { name: asset.name, size: asset.size, url: asset.browser_download_url } : null,
         });
       } catch (err) {
         // 网络失败不能当成「已是最新」，如实报告检查失败。
-        return sendJson(res, 200, { ok: false, current: VERSION, error: String((err && err.message) || err) });
+        // 但本地已有待替换的更新包时，仍要把“待重启/上次失败”状态交给界面。
+        const pendingStatus = readUpdatePendingStatus();
+        return sendJson(res, 200, {
+          ok: false,
+          current: VERSION,
+          error: String((err && err.message) || err),
+          ...pendingStatus,
+        });
       }
     }
 
@@ -872,6 +907,18 @@ async function handleApi(req, res, url) {
           'utf8'
         );
         await fs.promises.rename(pendingFile + '.tmp', pendingFile);
+
+        // 新包已经就绪：清掉旧版本残留、失败日志和上一轮 pending 相关中间文件。
+        try {
+          const entries = await fs.promises.readdir(dir);
+          for (const entry of entries) {
+            if (entry === asset.name || entry === 'pending.json') continue;
+            await fs.promises.rm(path.join(dir, entry), { recursive: true, force: true }).catch(() => {});
+          }
+          await fs.promises.rm(path.join(DATA_DIR, 'logs', 'update-error.log'), { force: true }).catch(() => {});
+        } catch {
+          /* 清理失败不影响本次更新 */
+        }
 
         return sendJson(res, 200, {
           ok: true,
@@ -1222,6 +1269,47 @@ async function handleApi(req, res, url) {
         limits: CACHE_LIMIT_CHOICES,
         ...cacheStats(),
       });
+    }
+
+    case '/playback': {
+      // 最近一次播放现场：队列、当前曲目、进度。用于 PC 启动后恢复或续播。
+      if (method === 'POST') {
+        const body = await readJsonBody(req, 2 * 1024 * 1024);
+        const queue = Array.isArray(body.queue)
+          ? body.queue.slice(0, 2000).filter((item) => item && typeof item === 'object')
+          : [];
+        const index = queue.length
+          ? Math.max(0, Math.min(queue.length - 1, Number(body.index) || 0))
+          : -1;
+        const positionMs = Math.max(0, Math.min(24 * 60 * 60 * 1000, Number(body.positionMs) || 0));
+        const payload = { queue, index, positionMs, savedAt: Date.now() };
+        try {
+          const tmp = PLAYBACK_FILE + '.tmp';
+          await fs.promises.writeFile(tmp, JSON.stringify(payload), 'utf8');
+          await fs.promises.rename(tmp, PLAYBACK_FILE);
+        } catch (err) {
+          return sendJson(res, 200, { ok: false, error: String((err && err.message) || err) });
+        }
+        return sendJson(res, 200, { ok: true, savedAt: payload.savedAt });
+      }
+      try {
+        if (fs.existsSync(PLAYBACK_FILE)) {
+          const raw = fs.readFileSync(PLAYBACK_FILE, 'utf8').replace(/^\uFEFF/, '');
+          const saved = JSON.parse(raw);
+          if (saved && Array.isArray(saved.queue)) {
+            return sendJson(res, 200, {
+              ok: true,
+              queue: saved.queue.slice(0, 2000),
+              index: Number(saved.index) || 0,
+              positionMs: Math.max(0, Number(saved.positionMs) || 0),
+              savedAt: Number(saved.savedAt) || 0,
+            });
+          }
+        }
+      } catch {
+        /* 损坏的播放现场当作空状态 */
+      }
+      return sendJson(res, 200, { ok: true, queue: [], index: -1, positionMs: 0, savedAt: 0 });
     }
 
     case '/cache': {

@@ -675,6 +675,26 @@ input[type="range"].volume { width: 84px; flex: none; }
 }
 .drawer-actions { display: flex; align-items: center; gap: 8px; }
 .drawer-body { flex: 1; overflow-y: auto; padding: 8px; }
+.queue-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.queue-tools .q-search {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-2);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  outline: none;
+}
+.queue-tools .q-search:focus { border-color: var(--accent-2); }
 
 .q-item {
   display: grid;
@@ -689,6 +709,8 @@ input[type="range"].volume { width: 84px; flex: none; }
 }
 .q-item:hover { background: rgba(255, 255, 255, 0.05); }
 .q-item.playing { background: var(--accent-soft); color: var(--accent-2); }
+.q-item.dragging { opacity: 0.45; cursor: grabbing; }
+.q-item.drag-over { box-shadow: inset 0 2px 0 var(--accent-2); }
 .q-item .q-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-item .q-artist { font-size: 11.5px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q-item .q-i { font-size: 11px; color: var(--text-3); }
@@ -1441,6 +1463,7 @@ input[type="range"].volume { width: 84px; flex: none; }
   max-width: min(92vw, 720px);
 }
 .update-bar[hidden] { display: none; }
+.resume-bar { top: 64px; z-index: 59; }
 .update-bar .ub-text { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .update-bar .ub-btn {
   flex: none; padding: 4px 12px; border-radius: var(--r-full);

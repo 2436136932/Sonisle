@@ -110,7 +110,8 @@
     <string name="update_downloading">正在下载 %1$d%%</string>
     <string name="update_downloading_unknown">正在下载…</string>
     <string name="update_downloading_short">下载中…</string>
-    <string name="update_download_ready">安装包已下载完成，点击「安装」继续</string>
+<string name="update_download_ready">安装包已下载完成，点击「安装」继续</string>
+<string name="update_verifying">正在校验安装包签名与完整性…</string>
     <string name="update_install">安装</string>
     <string name="update_install_permission">请在系统设置中允许 Sonisle 安装应用，然后返回再点一次「安装」</string>
     <string name="update_later">稍后</string>
@@ -144,5 +145,20 @@
     <string name="download_progress">正在下载 %1$d%%</string>
     <string name="download_done">下载完成</string>
     <string name="download_failed">下载失败</string>
-    <string name="play_offline">离线播放</string>
+<string name="play_offline">离线播放</string>
+<string name="offline_search_hint">搜索离线歌曲</string>
+<string name="offline_summary">共 %1$d 首 · %2$s</string>
+<string name="offline_remove">删除</string>
+<string name="offline_queued">已加入下载队列</string>
+<string name="offline_already_queued">已在下载队列中</string>
+<string name="offline_already_downloaded">已下载到本地</string>
+<string name="offline_enqueue_failed">加入下载队列失败</string>
+<string name="offline_no_result">没有匹配的离线歌曲</string>
+<string name="notification_permission_hint">允许通知后，可以在通知栏控制播放并查看离线下载进度</string>
+<string name="restore_playback_title">继续上次播放？</string>
+<string name="restore_playback_continue">上次听到《%1$s》%2$s，要继续播放吗？</string>
+<string name="restore_playback_stale">《%1$s》所在队列已恢复。上次记录超过 24 小时，已回到列表开头。</string>
+<string name="restore_continue">继续播放</string>
+<string name="restore_from_start">从头播放</string>
+<string name="restore_ack">知道了</string>
 </resources>

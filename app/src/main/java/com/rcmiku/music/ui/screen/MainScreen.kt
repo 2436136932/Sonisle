@@ -15,9 +15,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Icon
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -54,12 +58,13 @@ import com.rcmiku.music.ui.components.UpdateAvailableDialog
 import com.rcmiku.music.ui.navigation.NavGraph
 import com.rcmiku.music.update.UpdateInfo
 import com.rcmiku.music.update.UpdateApi
-import com.rcmiku.music.update.ApkDownloadState
 import com.rcmiku.music.update.UpdateInstaller
+import com.rcmiku.music.update.UpdateManager
 import com.rcmiku.music.update.hasSeenUpdate
 import com.rcmiku.music.update.markUpdateSeen
 import com.rcmiku.music.update.openUpdatePage
 import com.rcmiku.music.update.shouldCheckForUpdate
+import com.rcmiku.music.playback.PlaybackRestore
 import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.utils.CookieProvider
@@ -85,6 +90,7 @@ fun MainScreen() {
         mutableLongStateOf(playerState?.player?.duration ?: 0)
     }
     val isPlaying = playerState?.isPlaying == true
+    val restorePrompt by PlaybackRestore.prompt.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
     val showMiniPlayer =
         (playerState?.player?.mediaItemCount ?: 0) != 0
@@ -117,12 +123,22 @@ fun MainScreen() {
     val context = LocalContext.current
     val updateScope = rememberCoroutineScope()
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
-    var downloadState by remember { mutableStateOf<ApkDownloadState>(ApkDownloadState.Idle) }
+    val downloadState by UpdateManager.state.collectAsStateWithLifecycle()
     LaunchedEffect(context) {
+        // 上次已校验通过但还没安装的更新，离线时也要能直接提示“继续安装”。
+        val pendingReady = UpdateManager.pendingInfo(context)
+        if (pendingReady != null) {
+            pendingUpdate = pendingReady
+            UpdateManager.resume(context, pendingReady)
+        }
         if (!context.shouldCheckForUpdate()) return@LaunchedEffect
         val info = UpdateApi.checkForUpdate(BuildConfig.VERSION_NAME).getOrNull()
-        if (info != null && context.shouldCheckForUpdate() && !context.hasSeenUpdate(info.latestVersionName)) {
+        if (info == null) return@LaunchedEffect
+        val readySame = pendingReady != null &&
+            pendingReady.latestVersionName == info.latestVersionName
+        if (readySame || !context.hasSeenUpdate(info.latestVersionName)) {
             pendingUpdate = info
+            UpdateManager.resume(context, info)
         }
     }
 
@@ -136,29 +152,10 @@ fun MainScreen() {
             downloadState = downloadState,
             onDismiss = { dismissUpdate() },
             onDownload = {
-                // 应用内直接下载，不跳浏览器。
-                downloadState = ApkDownloadState.Downloading(0, info.apkSizeBytes)
-                updateScope.launch {
-                    val started = UpdateInstaller.startDownload(context, info)
-                    if (started.isFailure) {
-                        downloadState = ApkDownloadState.Failed(
-                            started.exceptionOrNull()?.message ?: "无法开始下载"
-                        )
-                        return@launch
-                    }
-                    val result = UpdateInstaller.awaitDownload(
-                        context = context,
-                        downloadId = started.getOrThrow(),
-                        expectedBytes = info.apkSizeBytes,
-                        onProgress = { downloadState = it },
-                    )
-                    downloadState = result
-                    context.markUpdateSeen(info.latestVersionName)
-                }
+                UpdateManager.startDownload(context, info)
             },
             onInstall = {
-                val ready = downloadState as? ApkDownloadState.Ready ?: return@UpdateAvailableDialog
-                val result = UpdateInstaller.install(context, ready.file)
+                val result = UpdateManager.install(context)
                 if (result.isFailure) {
                     Toast.makeText(
                         context,
@@ -166,6 +163,63 @@ fun MainScreen() {
                             ?: context.getString(R.string.update_install_permission),
                         Toast.LENGTH_LONG,
                     ).show()
+                }
+            },
+        )
+    }
+
+    restorePrompt?.let { prompt ->
+        val player = playerState?.player
+        AlertDialog(
+            onDismissRequest = { PlaybackRestore.clear() },
+            title = { Text(stringResource(R.string.restore_playback_title)) },
+            text = {
+                Text(
+                    if (prompt.stale) {
+                        stringResource(R.string.restore_playback_stale, prompt.title.ifBlank { "未知歌曲" })
+                    } else {
+                        stringResource(
+                            R.string.restore_playback_continue,
+                            prompt.title.ifBlank { "未知歌曲" },
+                            formatRestoreTime(prompt.positionMs),
+                        )
+                    }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (prompt.stale) {
+                        player?.seekTo(0, 0L)
+                        player?.prepare()
+                        player?.play()
+                    } else {
+                        player?.seekTo(prompt.index, prompt.positionMs)
+                        player?.prepare()
+                        player?.play()
+                    }
+                    PlaybackRestore.clear()
+                }) {
+                    Text(
+                        stringResource(
+                            if (prompt.stale) R.string.restore_from_start else R.string.restore_continue
+                        )
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    if (!prompt.stale) {
+                        player?.seekTo(0, 0L)
+                        player?.prepare()
+                        player?.play()
+                    }
+                    PlaybackRestore.clear()
+                }) {
+                    Text(
+                        stringResource(
+                            if (prompt.stale) R.string.restore_ack else R.string.restore_from_start
+                        )
+                    )
                 }
             },
         )
@@ -262,4 +316,9 @@ fun MainScreen() {
             )
         }
     )
+}
+
+private fun formatRestoreTime(ms: Long): String {
+    val total = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    return "%d:%02d".format(total / 60, total % 60)
 }

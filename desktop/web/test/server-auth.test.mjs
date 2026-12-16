@@ -114,3 +114,40 @@ test('界面偏好写入 settings.json，服务重启后仍能读回', async () 
     rmSync(dataDir, { recursive: true, force: true })
   }
 })
+
+test('播放现场保存到 playback.json 并能读回', async () => {
+  const port = await freePort()
+  const dataDir = mkdtempSync(join(tmpdir(), 'sonisle-playback-'))
+  const { child, base } = await startServer(port, dataDir)
+  try {
+    const before = await fetch(base + '/api/playback', { headers: { 'X-Sonisle-Token': token } })
+    const empty = await before.json()
+    assert.deepEqual(empty.queue, [])
+    assert.equal(empty.index, -1)
+
+    const queue = [
+      { platform: 'netease', id: 1, name: '晴天', artists: '周杰伦', duration: 269000 },
+      { platform: 'qq', id: 'abc', name: '稻香', artists: '周杰伦', duration: 223000 },
+    ]
+    const save = await fetch(base + '/api/playback', {
+      method: 'POST',
+      headers: { 'X-Sonisle-Token': token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ queue, index: 1, positionMs: 42_000 }),
+    })
+    assert.equal(save.status, 200)
+    const saved = JSON.parse(readFileSync(join(dataDir, 'playback.json'), 'utf8'))
+    assert.equal(saved.queue.length, 2)
+    assert.equal(saved.index, 1)
+    assert.equal(saved.positionMs, 42000)
+
+    const got = await fetch(base + '/api/playback', { headers: { 'X-Sonisle-Token': token } })
+    const body = await got.json()
+    assert.deepEqual(body.queue, queue)
+    assert.equal(body.index, 1)
+    assert.equal(body.positionMs, 42000)
+    assert.ok(body.savedAt > 0)
+  } finally {
+    await stopServer(child)
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+})
