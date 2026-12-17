@@ -34,6 +34,19 @@ const DATA_DIR = process.env.DATA_DIR || path.join(ROOT, 'data');
 // 桌面端打包可通过 APP_VERSION 传入与手机端一致的版本号
 const VERSION = process.env.APP_VERSION || '1.2.0';
 
+// 部署模式：
+// - desktop：Electron 内置服务，可以显示“下载更新包 / 重启替换”。
+// - web：独立网页服务，不下载桌面安装包，只展示发布页信息。
+// 未显式设置时：带桌面令牌的进程按 desktop，其余按 web。
+const RUN_MODE = String(process.env.SONISLE_MODE || (API_TOKEN || process.env.SONISLE_DESKTOP === '1' ? 'desktop' : 'web')).toLowerCase();
+const IS_DESKTOP = RUN_MODE === 'desktop';
+const UPDATE_UI_FLAGS = {
+  mode: RUN_MODE,
+  desktopOnly: !IS_DESKTOP,
+  showDownload: IS_DESKTOP,
+  downloadAvailable: IS_DESKTOP,
+};
+
 // 更新检查指向手机端同一个仓库：同一个 Release 里既有 apk 也有 exe。
 const UPDATE_REPO = process.env.UPDATE_REPO || '2436136932/Sonisle';
 
@@ -767,10 +780,26 @@ async function handleApi(req, res, url) {
         ok: true,
         app: 'sonisle-web',
         version: VERSION,
+        mode: RUN_MODE,
         loggedIn: client.store.isLoggedIn(),
         egressIp,
         uptime: Math.round(process.uptime()),
         time: new Date().toISOString(),
+      });
+    }
+
+    case '/config': {
+      const { pendingReady } = readUpdatePendingStatus();
+      return sendJson(res, 200, {
+        ok: true,
+        app: 'sonisle-web',
+        version: VERSION,
+        mode: RUN_MODE,
+        desktop: IS_DESKTOP,
+        update: {
+          ...UPDATE_UI_FLAGS,
+          restartAvailable: IS_DESKTOP && pendingReady,
+        },
       });
     }
 
@@ -802,28 +831,42 @@ async function handleApi(req, res, url) {
           latest,
           outdated: newer,
           hasUpdate: !!(asset && newer),
-          pendingReady,
+          pendingReady: IS_DESKTOP ? pendingReady : false,
           pending: pendingInfo,
           replaceError,
           notes: release.body || '',
           pageUrl: release.html_url || '',
           asset: asset ? { name: asset.name, size: asset.size, url: asset.browser_download_url } : null,
+          ...UPDATE_UI_FLAGS,
+          restartAvailable: IS_DESKTOP && pendingReady,
         });
       } catch (err) {
         // 网络失败不能当成「已是最新」，如实报告检查失败。
         // 但本地已有待替换的更新包时，仍要把“待重启/上次失败”状态交给界面。
         const pendingStatus = readUpdatePendingStatus();
+        const pendingReady = IS_DESKTOP && pendingStatus.pendingReady;
         return sendJson(res, 200, {
           ok: false,
           current: VERSION,
           error: String((err && err.message) || err),
           ...pendingStatus,
+          pendingReady,
+          ...UPDATE_UI_FLAGS,
+          restartAvailable: IS_DESKTOP && pendingReady,
         });
       }
     }
 
     case '/update/download': {
       // 下载到 DATA_DIR 旁边的 updates/，便携版里就是 exe 同目录。
+      if (!IS_DESKTOP) {
+        return sendJson(res, 403, {
+          ok: false,
+          error: '桌面安装包下载只在桌面端可用',
+          mode: RUN_MODE,
+          desktopOnly: true,
+        });
+      }
       try {
         const rel = await fetch('https://api.github.com/repos/' + UPDATE_REPO + '/releases/latest', {
           headers: {

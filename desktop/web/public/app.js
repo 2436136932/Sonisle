@@ -71,6 +71,13 @@
     sleepTimerId: null,
     // 更新检查结果，供「发布页」按钮取链接
     updateInfo: null,
+    // 服务端模式与桌面端专属能力。独立网页服务默认隐藏更新包下载入口。
+    updateConfig: {
+      mode: (window.sonisleHost && window.sonisleHost.restartForUpdate) ? 'desktop' : 'web',
+      showDownload: Boolean(window.sonisleHost && window.sonisleHost.restartForUpdate),
+      downloadAvailable: Boolean(window.sonisleHost && window.sonisleHost.restartForUpdate),
+      restartAvailable: false,
+    },
     loadingSong: false,
     lastSkipGuard: 0,
     failStreak: 0,
@@ -151,6 +158,32 @@
       throw err;
     }
     return data;
+  }
+
+  function canDownloadUpdate(info = state.updateConfig) {
+    const cfg = state.updateConfig || {};
+    const data = info || {};
+    return Boolean((cfg.showDownload === true) && (data.downloadAvailable !== false));
+  }
+
+  function canRestartUpdate(info = state.updateConfig) {
+    const cfg = state.updateConfig || {};
+    const data = info || {};
+    return Boolean((cfg.mode === 'desktop') && (data.restartAvailable !== false) &&
+      window.sonisleHost && typeof window.sonisleHost.restartForUpdate === 'function');
+  }
+
+  async function loadUpdateConfig() {
+    try {
+      const cfg = await api('/api/config');
+      if (cfg && cfg.ok && cfg.update) {
+        state.updateConfig = Object.assign({}, state.updateConfig, cfg, cfg.update);
+        return cfg;
+      }
+    } catch {
+      /* 没有 /api/config 的旧服务退回宿主能力判断 */
+    }
+    return state.updateConfig;
   }
 
   const view = () => $('#view');
@@ -1434,21 +1467,23 @@
   }
 
   async function checkUpdateNow() {
+    await loadUpdateConfig();
     const info = await api('/api/update').catch(() => null);
-    if (!info || (!info.ok && !info.pendingReady)) {
+    const normalized = normalizeUpdateInfo(info);
+    if (!normalized || (!normalized.ok && !normalized.pendingReady)) {
       toast('检查更新失败：网络不可用');
       return;
     }
-    if (!info.outdated && !info.pendingReady) {
-      toast('已是最新版本 ' + info.current);
+    if (!normalized.outdated && !normalized.pendingReady) {
+      toast('已是最新版本 ' + normalized.current);
       return;
     }
-    state.updateInfo = info;
-    showUpdateBar(info);
+    state.updateInfo = normalized;
+    showUpdateBar(normalized);
     toast(
-      info.pendingReady
-        ? (info.replaceError ? '上次替换失败，可重试更新' : '更新已下载，等待重启替换')
-        : info.hasUpdate ? '发现新版本 ' + info.latest : info.latest + ' 未提供桌面安装包'
+      normalized.pendingReady
+        ? (normalized.replaceError ? '上次替换失败，可重试更新' : '更新已下载，等待重启替换')
+        : normalized.hasUpdate ? '发现新版本 ' + normalized.latest : normalized.latest + ' 已发布'
     );
   }
 
@@ -1702,6 +1737,21 @@
     const btn = $('#ubDownload');
     const restartBtn = $('#ubRestart');
     if (restartBtn) restartBtn.hidden = true;
+    const canDownload = canDownloadUpdate(info);
+    const canRestart = canRestartUpdate(info);
+    if (!canDownload) {
+      // 独立网页服务没有桌面端退出替换能力，只保留“发布页”提示。
+      if (text) {
+        if (info.outdated || info.hasUpdate) {
+          text.textContent = '发现新版本 ' + info.latest + '（网页端请到发布页更新）';
+        } else if (info.latest) {
+          text.textContent = info.latest + ' 已发布，请到发布页查看';
+        }
+      }
+      if (btn) btn.hidden = true;
+      bar.hidden = false;
+      return;
+    }
     if (text) {
       if (info.pendingReady) {
         const version = (info.pending && info.pending.version) || info.latest;
@@ -1716,7 +1766,7 @@
           // 已经下载并校验完成，只是还没替换（例如上次被强制结束）。
           text.textContent = version + ' 已下载并校验完成，重启应用后自动替换';
           if (restartBtn) {
-            restartBtn.hidden = false;
+            restartBtn.hidden = !canRestart;
             restartBtn.textContent = '立即重启更新';
           }
         }
@@ -1733,15 +1783,27 @@
     bar.hidden = false;
   }
 
+  function normalizeUpdateInfo(info) {
+    if (!info || typeof info !== 'object') return info;
+    if (!canDownloadUpdate(info)) {
+      info.pendingReady = false;
+      info.pending = null;
+      info.replaceError = '';
+    }
+    return info;
+  }
+
   async function checkUpdate() {
     try {
+      await loadUpdateConfig();
       const info = await api('/api/update');
+      const normalized = normalizeUpdateInfo(info);
       // 已下载未替换的更新也要提示，否则用户以为没生效。
-      if (!info || (!info.ok && !info.pendingReady)) return;
-      if (!info.outdated && !info.pendingReady) return;
-      if (state.settings.ui.skipUpdate === info.latest && !info.pendingReady) return;
-      state.updateInfo = info;
-      showUpdateBar(info);
+      if (!normalized || (!normalized.ok && !normalized.pendingReady)) return;
+      if (!normalized.outdated && !normalized.pendingReady) return;
+      if (state.settings.ui.skipUpdate === normalized.latest && !normalized.pendingReady) return;
+      state.updateInfo = normalized;
+      showUpdateBar(normalized);
     } catch {
       /* 静默：离线、限流都不打扰用户 */
     }
@@ -1749,6 +1811,10 @@
 
   async function downloadUpdate() {
     const btn = $('#ubDownload');
+    if (!canDownloadUpdate(state.updateInfo)) {
+      toast('桌面安装包下载只在桌面端可用');
+      return;
+    }
     if (!btn || btn.disabled) return;
     const label = btn.textContent;
     btn.disabled = true;
@@ -1765,7 +1831,7 @@
         btn.hidden = true;
         if (state.updateInfo) state.updateInfo.pendingReady = true;
         if (restartBtn) {
-          restartBtn.hidden = false;
+          restartBtn.hidden = !canRestartUpdate(state.updateInfo);
           restartBtn.textContent = '立即重启更新';
         }
         toast('更新包已下载并校验完成');
@@ -1785,6 +1851,10 @@
 
   async function restartForUpdate() {
     const btn = $('#ubRestart');
+    if (!canRestartUpdate(state.updateInfo)) {
+      toast('重启替换只在桌面端可用');
+      return;
+    }
     if (btn && btn.disabled) return;
     if (!window.sonisleHost || typeof window.sonisleHost.restartForUpdate !== 'function') {
       toast('重启替换只在桌面端可用');

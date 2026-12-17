@@ -253,6 +253,8 @@ function startServer(port, dataDir) {
       PORT: String(port),
       HOST: '127.0.0.1',
       SONISLE_API_TOKEN: apiToken,
+      // 桌面内置服务允许显示并调用“下载桌面安装包 / 重启替换”。
+      SONISLE_MODE: 'desktop',
       DATA_DIR: dataDir,
       // 让界面与 /api/health 报出的版本与手机端一致。
       APP_VERSION: app.getVersion(),

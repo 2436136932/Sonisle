@@ -10,6 +10,8 @@ ExecStart=/usr/bin/node /opt/sonisle-web/server.js
 Environment=NODE_ENV=production
 Environment=PORT=8091
 Environment=HOST=0.0.0.0
+# 独立网页服务：隐藏桌面安装包下载和重启替换入口。
+Environment=SONISLE_MODE=web
 # 需要给网易云换出口 IP 时打开下面这行（或写到 /opt/sonisle-web/data/proxy.txt）
 # Environment=NCM_PROXY=http://user:pass@127.0.0.1:7890
 Restart=always
