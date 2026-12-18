@@ -154,6 +154,8 @@ private data class SerializableTrack(
     val coverUrl: String,
     val durationMs: Long,
     val isVip: Boolean,
+    // 原曲名等额外信息必须一起保留：换源后歌词取不到时，要靠 originalName/originalArtists 去借歌词。
+    val extra: Map<String, String> = emptyMap(),
 )
 
 private fun PlatformTrack.serializeTrack() = SerializableTrack(
@@ -166,6 +168,7 @@ private fun PlatformTrack.serializeTrack() = SerializableTrack(
     coverUrl = coverUrl,
     durationMs = durationMs,
     isVip = isVip,
+    extra = extra,
 )
 
 /** 从 MediaItem 还原平台信息；非平台歌曲返回 null。 */
@@ -187,5 +190,6 @@ fun MediaItem.platformTrack(): PlatformTrack? {
         coverUrl = data.coverUrl,
         durationMs = data.durationMs,
         isVip = data.isVip,
+        extra = data.extra,
     )
 }

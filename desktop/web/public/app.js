@@ -1296,6 +1296,11 @@
   async function loadLyric(song) {
     const params = new URLSearchParams({ platform: platOf(song), id: String(song.id) });
     if (song.extra && song.extra.mediaMid) params.set('mediaMid', song.extra.mediaMid);
+    // 换源到 B 站等没有歌词的平台时，把用户原来点的曲目信息带上，由服务端按原曲名借词。
+    if (state.substituteSource && state.substituteOrigin) {
+      params.set('fallbackName', state.substituteOrigin.name || '');
+      params.set('fallbackArtists', state.substituteOrigin.artists || '');
+    }
     try {
       const data = await api('/api/lyric?' + params.toString());
       if (!data.ok && !data.lrc) throw new Error(data.error || 'no lyric');

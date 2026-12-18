@@ -436,6 +436,33 @@ function normaliseSongs(list) {
   return list.map(normaliseSong).filter(Boolean);
 }
 
+/** 换源后平台自身没有歌词（B 站视频大多没有字幕）时，按原曲名去网易云借一份。 */
+async function borrowLyricFromNetease(name, artists) {
+  const keyword = [String(name || '').trim(), String(artists || '').trim()]
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+  if (!keyword) return null;
+  const search = await ncm('/cloudsearch', { keywords: keyword, type: 1, limit: 5, offset: 0 });
+  const hits = normaliseSongs((search.result || {}).songs);
+  for (const hit of hits) {
+    if (!hit.id) continue;
+    try {
+      const json = await ncm('/lyric', { id: hit.id });
+      const lrc = (json.lrc && json.lrc.lyric) || '';
+      if (lrc.trim()) {
+        return {
+          lrc,
+          tlyric: (json.tlyric && json.tlyric.lyric) || '',
+        };
+      }
+    } catch {
+      /* 当前候选取词失败就继续找下一首 */
+    }
+  }
+  return null;
+}
+
 /* ------------------------------------------------------------------ */
 /* audio stream resolution                                             */
 /* ------------------------------------------------------------------ */
@@ -1140,15 +1167,38 @@ async function handleApi(req, res, url) {
       const platform = q(p, 'platform', 'netease');
       if (platform !== 'netease') {
         const track = { platform, id, extra: { mediaMid: q(p, 'mediaMid', '') } };
+        const fallbackName = q(p, 'fallbackName', '').trim();
+        const fallbackArtists = q(p, 'fallbackArtists', '').trim();
+        let error = '该曲目没有歌词';
         try {
           const data =
             platform === 'qq'
               ? await qq.lyric(track)
               : await bili.lyric(track, sessions.get('bilibili'));
-          return sendJson(res, 200, { ok: true, lrc: data.lrc || '', tlyric: data.tlyric || '' });
+          const lrc = (data && data.lrc) || '';
+          if (lrc.trim()) {
+            return sendJson(res, 200, { ok: true, lrc, tlyric: (data && data.tlyric) || '' });
+          }
         } catch (e) {
-          return sendJson(res, 200, { ok: false, lrc: '', tlyric: '', error: e.message });
+          error = e.message || error;
         }
+        if (fallbackName) {
+          try {
+            const borrowed = await borrowLyricFromNetease(fallbackName, fallbackArtists);
+            if (borrowed) {
+              return sendJson(res, 200, {
+                ok: true,
+                lrc: borrowed.lrc,
+                tlyric: borrowed.tlyric || '',
+                borrowed: true,
+                source: 'netease',
+              });
+            }
+          } catch {
+            /* 借词失败时仍返回原平台的原因 */
+          }
+        }
+        return sendJson(res, 200, { ok: false, lrc: '', tlyric: '', error });
       }
       const key = `lyric:${id}`;
       const cached = cacheGet(key);
