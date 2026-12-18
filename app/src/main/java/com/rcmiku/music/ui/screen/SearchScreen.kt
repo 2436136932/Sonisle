@@ -57,6 +57,7 @@ import com.rcmiku.music.LocalPlayerController
 import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.extensions.addSong
+import com.rcmiku.music.platform.originNetEaseId
 import com.rcmiku.music.ui.components.AlbumListItem
 import com.rcmiku.music.ui.components.ArtistListItem
 import com.rcmiku.music.ui.components.PlaylistListItem
@@ -93,7 +94,7 @@ fun SearchScreen(
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
-    val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentMediaId = playerState?.currentMediaItem?.originNetEaseId()
     val searchHistoryState by searchViewModel.searchHistory.collectAsStateWithLifecycle(initialValue = emptyList())
     val suggestKeywordResponseState by searchViewModel.suggestKeywordResponse.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current

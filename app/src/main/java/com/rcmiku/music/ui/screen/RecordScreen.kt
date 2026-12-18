@@ -58,6 +58,7 @@ import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
+import com.rcmiku.music.platform.originNetEaseId
 import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.viewModel.RecordScreenViewModel
 import com.rcmiku.ncmapi.api.account.SongRecordType
@@ -76,7 +77,7 @@ fun RecordScreen(
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
-    val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentMediaId = playerState?.currentMediaItem?.originNetEaseId()
 
     LaunchedEffect(state) {
         recordScreenViewModel.updateSongRecordType(if (state == 0) SongRecordType.WEEK else SongRecordType.ALL)

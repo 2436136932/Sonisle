@@ -56,6 +56,7 @@ import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
+import com.rcmiku.music.platform.originNetEaseId
 import com.rcmiku.music.ui.components.GridThumbnailImage
 import com.rcmiku.music.ui.components.NavigationTitle
 import com.rcmiku.music.ui.components.PlaylistGridItem
@@ -85,7 +86,7 @@ fun HomeScreen(
     val playerState = LocalPlayerState.current
     val ncmCookie by rememberPreference(ncmCookieKey, "")
     val isPlaying = playerState?.isPlaying == true
-    val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentMediaId = playerState?.currentMediaItem?.originNetEaseId()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
     val context = LocalContext.current

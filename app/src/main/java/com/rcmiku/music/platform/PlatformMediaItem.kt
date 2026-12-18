@@ -5,13 +5,33 @@ import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import com.rcmiku.music.constants.MediaSessionConstants
+import com.rcmiku.ncmapi.platform.PlatformId
 import com.rcmiku.ncmapi.platform.PlatformTrack
+import com.rcmiku.ncmapi.platform.PlaybackSource
 import com.rcmiku.ncmapi.utils.json
 
 /** 播放时把平台信息塞进 MediaItem，播放服务据此决定用哪个平台取流。 */
 const val EXTRA_PLATFORM_KEY = "platformKey"
 const val EXTRA_PLATFORM_ID = "platformId"
 const val EXTRA_PLATFORM_TRACK = "platformTrack"
+
+/**
+ * 换源后“用户原本点的那首歌”的身份。
+ *
+ * 实际播放的 MediaItem 元数据必须属于提供音源的平台（歌词、收藏、播放上报都靠它），
+ * 但界面列表高亮应该回到用户点击的原曲目，所以在 extras 里额外保留原曲目身份。
+ */
+const val EXTRA_ORIGIN_PLATFORM_KEY = "originPlatformKey"
+const val EXTRA_ORIGIN_PLATFORM_ID = "originPlatformId"
+const val EXTRA_ORIGIN_TRACK_NAME = "originTrackName"
+
+/** 一首曲目在播放列表里的身份。 */
+data class PlaybackIdentity(
+    val platform: PlatformId,
+    val platformId: String,
+)
+
+fun PlatformTrack.playbackIdentity() = PlaybackIdentity(platform, platformId)
 
 /**
  * 平台歌曲转 MediaItem。
@@ -61,6 +81,61 @@ fun PlatformTrack.toMediaItem(uri: String? = null, mimeType: String? = null): Me
     }
     return builder.build()
 }
+
+/**
+ * 播放解析结果对应的 MediaItem。
+ *
+ * [source] 里实际提供音源的曲目与 [origin] 可能不同：自动换源时 origin 是用户点击的原曲目，
+ * 用户手动选择其他版本时 origin 是换源前的基准曲目。把 origin 写入 extras，
+ * 列表、队列和正在播放页就能把高亮打回用户熟悉的原曲目。
+ */
+fun PlatformTrack.toMediaItem(
+    source: PlaybackSource.Full,
+    origin: PlatformTrack = this,
+): MediaItem {
+    val servedTrack = source.substitutedTrack ?: this
+    val base = servedTrack.toMediaItem(source.url, source.mimeType)
+    val extras = Bundle(base.mediaMetadata.extras ?: Bundle()).apply {
+        putString(EXTRA_ORIGIN_PLATFORM_KEY, origin.platform.key)
+        putString(EXTRA_ORIGIN_PLATFORM_ID, origin.platformId)
+        putString(EXTRA_ORIGIN_TRACK_NAME, origin.name)
+    }
+    return base.buildUpon()
+        .setMediaMetadata(base.mediaMetadata.buildUpon().setExtras(extras).build())
+        .build()
+}
+
+/**
+ * 取用于列表高亮的身份：换源时返回原曲目身份，否则返回当前曲目身份。
+ */
+fun MediaItem.playbackIdentity(): PlaybackIdentity? {
+    val extras = mediaMetadata.extras ?: Bundle()
+    val originPlatform = extras.getString(EXTRA_ORIGIN_PLATFORM_KEY)
+        ?.let { PlatformId.fromKey(it) }
+    val originId = extras.getString(EXTRA_ORIGIN_PLATFORM_ID)
+    if (originPlatform != null && !originId.isNullOrBlank()) {
+        return PlaybackIdentity(originPlatform, originId)
+    }
+
+    val platform = extras.getString(EXTRA_PLATFORM_KEY)?.let { PlatformId.fromKey(it) }
+        ?: if (mediaId.contains(':')) {
+            PlatformId.fromKey(mediaId.substringBefore(':')) ?: PlatformId.NETEASE
+        } else {
+            PlatformId.NETEASE
+        }
+    val platformId = extras.getString(EXTRA_PLATFORM_ID)
+        ?: if (platform != PlatformId.NETEASE && mediaId.contains(':')) {
+            mediaId.substringAfter(':')
+        } else {
+            mediaId
+        }
+    if (platformId.isBlank()) return null
+    return PlaybackIdentity(platform, platformId)
+}
+
+/** 网易云列表只要拿到原曲目的网易云 ID 就能继续用原来的数字 ID 高亮逻辑。 */
+fun MediaItem.originNetEaseId(): Long? =
+    playbackIdentity()?.takeIf { it.platform == PlatformId.NETEASE }?.platformId?.toLongOrNull()
 
 /**
  * 可序列化的精简副本。

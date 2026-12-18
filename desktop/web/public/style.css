@@ -470,6 +470,8 @@ svg { width: 20px; height: 20px; fill: currentColor; display: block; flex: none;
   line-height: 1.6;
 }
 .tag.vip { color: var(--warn); border-color: rgba(255, 180, 74, 0.4); }
+.tag.sub { color: var(--accent-2); border-color: rgba(120, 170, 255, 0.45); }
+.q-item .q-sub { margin-left: 4px; }
 
 .ptag {
   flex: none;

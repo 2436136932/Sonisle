@@ -56,6 +56,7 @@ import com.rcmiku.music.constants.MediaSessionConstants
 import com.rcmiku.music.extensions.currentMediaItems
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.removeSong
+import com.rcmiku.music.platform.playbackIdentity
 import com.rcmiku.music.ui.icons.DragHandle
 import com.rcmiku.music.ui.icons.Repeat
 import com.rcmiku.music.ui.icons.RepeatOne
@@ -76,7 +77,7 @@ fun PlayerQueue(
     val repeatMode = playerState?.repeatMode ?: 0
     val shuffleMode = playerState?.shuffleModeEnabled == true
     val currentMediaItems = playerState?.player?.currentMediaItems
-    val currentMediaId = playerState?.player?.currentMediaItem?.mediaId
+    val currentIdentity = playerState?.currentMediaItem?.playbackIdentity()
     val currentIndex = playerState?.player?.currentMediaItemIndex
     var cacheMediaItems by remember { mutableStateOf(currentMediaItems) }
 
@@ -273,7 +274,8 @@ fun PlayerQueue(
                             ) {
                                 MediaItemListItem(
                                     isPlaying = isPlaying,
-                                    isActive = currentMediaId == mediaItem.mediaId,
+                                    isActive = currentIdentity != null &&
+                                        mediaItem.playbackIdentity() == currentIdentity,
                                     mediaMetadata = mediaItem.mediaMetadata, trailingContent = {
                                         IconButton(
                                             modifier = Modifier

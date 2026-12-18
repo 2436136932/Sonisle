@@ -312,10 +312,14 @@ fun ExploreScreen(
                             // 但 setMediaItem 是异步的，prepare 可能作用在旧条目上，
                             // 结果是 READY 却不播放（日志里 state=3 且 isPlaying=false）。
                             // 用实际提供音频的曲目构造 MediaItem。
-                            // 换源后若仍用原曲目，mediaId 会是 qq:xxx，
-                            // 歌词面板只认纯数字 ID，就会跳过取词。
-                            val mediaTrack = source.substitutedTrack ?: track
-                            val item = mediaTrack.toMediaItem(source.url, source.mimeType)
+                            // MediaItem 的元数据使用实际提供音源的曲目（歌词/收藏/上报），
+                            // 同时记录原曲目身份，列表高亮才能回到用户点击的那首歌。
+                            val highlightOrigin = if (asSubstitute != null) {
+                                substituteOrigin ?: track
+                            } else {
+                                track
+                            }
+                            val item = track.toMediaItem(source, highlightOrigin)
                             controller.setMediaItem(item)
                             controller.prepare()
                             controller.seekTo(0)

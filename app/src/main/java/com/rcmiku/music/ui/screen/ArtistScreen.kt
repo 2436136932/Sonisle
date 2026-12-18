@@ -55,6 +55,7 @@ import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.R
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
+import com.rcmiku.music.platform.originNetEaseId
 import com.rcmiku.music.ui.components.AlbumListItem
 import com.rcmiku.music.ui.components.NavigationTitle
 import com.rcmiku.music.ui.components.SongListItem
@@ -80,7 +81,7 @@ fun ArtistScreen(
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
-    val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentMediaId = playerState?.currentMediaItem?.originNetEaseId()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }
     var selectSong by remember { mutableStateOf<Song?>(null) }
 

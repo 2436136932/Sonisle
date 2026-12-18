@@ -1,6 +1,7 @@
 package com.rcmiku.music.ui.screen
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -39,6 +40,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -46,7 +49,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavController
 import com.rcmiku.music.R
+import com.rcmiku.music.LocalPlayerState
 import com.rcmiku.music.platform.PlatformManager
+import com.rcmiku.music.platform.playbackIdentity
 import com.rcmiku.music.platform.toMediaItem
 import com.rcmiku.music.playback.PlayerController
 import com.rcmiku.music.ui.components.PlaybackSourceDialog
@@ -187,11 +192,9 @@ fun MultiPlatformSearchScreen(navController: NavController) {
                                 // 只有完整音频才直接开始播放；试听与不可用先让用户确认。
                                 if (source is PlaybackSource.Full) {
                                     PlayerController.controller?.let { controller ->
-                                        // 换源后用实际提供音频的曲目，歌词才能对上。
-                                        val mediaTrack = source.substitutedTrack ?: track
-                                        controller.setMediaItem(
-                                            mediaTrack.toMediaItem(source.url, source.mimeType)
-                                        )
+                                        // 实际音源与列表高亮身份分开记录：歌词对准实际平台，
+                                        // 高亮对准用户点击的原曲目。
+                                        controller.setMediaItem(track.toMediaItem(source))
                                         controller.prepare()
                                         controller.play()
                                     }
@@ -218,8 +221,7 @@ fun MultiPlatformSearchScreen(navController: NavController) {
                     pendingSource = track to retried
                     if (retried is PlaybackSource.Full) {
                         PlayerController.controller?.let { controller ->
-                            val mediaTrack = retried.substitutedTrack ?: track
-                            controller.setMediaItem(mediaTrack.toMediaItem(retried.url, retried.mimeType))
+                            controller.setMediaItem(track.toMediaItem(retried))
                             controller.prepare()
                             controller.play()
                         }
@@ -236,9 +238,15 @@ fun PlatformTrackRow(
     track: PlatformTrack,
     onPlay: () -> Unit,
 ) {
+    val currentIdentity = LocalPlayerState.current?.currentMediaItem?.playbackIdentity()
+    val isActive = currentIdentity != null && currentIdentity == track.playbackIdentity()
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .background(
+                if (isActive) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent
+            )
             // 整行可点：只让右侧小图标可点会让用户以为"点了没反应"。
             .clickable(onClick = onPlay)
             .padding(vertical = 6.dp),
@@ -248,6 +256,7 @@ fun PlatformTrackRow(
             Text(
                 text = track.name.ifBlank { "未知歌曲" },
                 style = MaterialTheme.typography.bodyLarge,
+                color = if (isActive) MaterialTheme.colorScheme.primary else Color.Unspecified,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
@@ -275,6 +284,14 @@ fun PlatformTrackRow(
                         text = "VIP",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+                if (isActive) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "播放中",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
                     )
                 }
             }

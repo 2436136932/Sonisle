@@ -41,6 +41,7 @@ import com.rcmiku.music.R
 import com.rcmiku.music.extensions.playMediaAt
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setRadioPlaylist
+import com.rcmiku.music.platform.originNetEaseId
 import com.rcmiku.music.ui.components.RadioListItem
 import com.rcmiku.music.ui.components.RadioThumbnailImage
 import com.rcmiku.music.ui.icons.PlayArrow
@@ -61,7 +62,7 @@ fun ProgramRadioScreen(
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
     val isPlaying = playerState?.isPlaying == true
-    val currentMediaId = playerState?.currentMediaItem?.mediaId?.toLongOrNull()
+    val currentMediaId = playerState?.currentMediaItem?.originNetEaseId()
     val listState = rememberLazyListState()
 
 

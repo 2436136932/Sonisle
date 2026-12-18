@@ -397,9 +397,13 @@
 
   function trackRow(song, idx, group) {
     const p = platOf(song);
-    const isPlaying = state.current && String(state.current.id) === String(song.id) && platOf(state.current) === p;
+    const display = highlightedTrack();
+    const isPlaying = Boolean(display) && String(display.id) === String(song.id) && platOf(display) === p;
     const liked = p === 'netease' && state.liked.has(Number(song.id));
     const vip = song.vip || song.fee === 1 || song.fee === 4 || song.fee === 8;
+    const swapBadge = isPlaying && state.substituteSource
+      ? '<span class="tag sub">换源 · ' + esc(platMeta(state.substituteSource).name) + '</span>'
+      : '';
     const sub = [song.artists || '', song.album || ''].filter(Boolean).join(' · ');
     return (
       '<div class="track' + (isPlaying ? ' playing' : '') + '" data-id="' + esc(song.id) + '" data-index="' + idx + '" data-platform="' + p + '" data-group="' + group + '">' +
@@ -410,6 +414,7 @@
             '<span class="t-name" title="' + esc(song.name) + '">' + esc(song.name) + '</span>' +
             platTag(p) +
             (vip ? '<span class="tag vip">VIP</span>' : '') +
+            swapBadge +
           '</div>' +
           '<span class="t-sub">' + esc(sub) + '</span>' +
         '</div>' +
@@ -943,13 +948,42 @@
     $('#npLike').innerHTML = '<svg><use href="#' + (liked ? 'i-heart' : 'i-heart-o') + '"/></svg>';
     $('#npLike').style.visibility = s && platOf(s) === 'netease' ? 'visible' : 'hidden';
 
-    $$('.track').forEach((row) => {
-      row.classList.toggle(
-        'playing',
-        Boolean(s) && String(row.dataset.id) === String(s.id) && row.dataset.platform === platOf(s)
-      );
-    });
+    updatePlayingRows();
     renderQueue();
+  }
+
+  /**
+   * 列表高亮使用的曲目。
+   * 换源时 state.current 是实际提供音源的替代曲目，但列表里通常只有用户点击的原曲目，
+   * 所以高亮要回到 substituteOrigin；没有换源时就是 state.current。
+   */
+  function highlightedTrack() {
+    if (!state.current) return null;
+    if (state.substituteSource && state.substituteOrigin) return state.substituteOrigin;
+    return state.current;
+  }
+
+  function updatePlayingRows() {
+    const display = highlightedTrack();
+    $$('.track').forEach((row) => {
+      const on = Boolean(display) &&
+        String(row.dataset.id) === String(display.id) &&
+        row.dataset.platform === platOf(display);
+      row.classList.toggle('playing', on);
+      const titleRow = row.querySelector('.t-title-row');
+      if (!titleRow) return;
+      let badge = titleRow.querySelector('.tag.sub');
+      if (on && state.substituteSource) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'tag sub';
+          titleRow.appendChild(badge);
+        }
+        badge.textContent = '换源 · ' + platMeta(state.substituteSource).name;
+      } else if (badge) {
+        badge.remove();
+      }
+    });
   }
 
   function setPlayIcon() {
@@ -1008,6 +1042,12 @@
   async function loadAndPlay(song, opts = {}) {
     if (!song) return;
     const asSubstitute = opts.asSubstitute || null;
+    if (!asSubstitute) {
+      // 开始播放一首新歌时先清掉上一首的换源记录，避免旧原曲在解析期间被误高亮。
+      state.substituteSource = null;
+      state.substituteOrigin = null;
+      state.substituteCandidates = [];
+    }
     state.current = song;
     state.lyricLines = [];
     state.lyricIndex = -1;
@@ -2021,6 +2061,7 @@
   function renderQueue() {
     const box = $('#queueList');
     const keyword = (state.queueSearch || '').trim().toLowerCase();
+    const activeTrack = highlightedTrack();
     const rows = [];
     state.queue.forEach((s, i) => {
       if (!keyword ||
@@ -2041,13 +2082,22 @@
       return;
     }
     box.innerHTML = rows
-      .map(({ s, i }) =>
-        '<div class="q-item' + (i === state.index ? ' playing' : '') +
-        '" draggable="true" data-qi="' + i + '">' +
-        '<div class="q-i">' + (i === state.index ? '▶' : i + 1) + '</div>' +
-        '<div><div class="q-name">' + esc(s.name) + '</div>' +
-        '<div class="q-artist">' + platMeta(platOf(s)).name + ' · ' + esc(s.artists || '') + '</div></div>' +
-        '<div class="q-i">' + fmtTime(s.duration) + '</div></div>')
+      .map(({ s, i }) => {
+        const playing = i === state.index || Boolean(activeTrack && sameQueueTrack(s, activeTrack));
+        const swapped = playing && Boolean(state.substituteSource);
+        return (
+          '<div class="q-item' + (playing ? ' playing' : '') +
+          '" draggable="true" data-qi="' + i + '">' +
+          '<div class="q-i">' + (playing ? '▶' : i + 1) + '</div>' +
+          '<div><div class="q-name">' + esc(s.name) + '</div>' +
+          '<div class="q-artist">' + platMeta(platOf(s)).name + ' · ' + esc(s.artists || '') +
+          (swapped
+            ? ' <span class="tag sub q-sub">换源 · ' + esc(platMeta(state.substituteSource).name) + '</span>'
+            : '') +
+          '</div></div>' +
+          '<div class="q-i">' + fmtTime(s.duration) + '</div></div>'
+        );
+      })
       .join('');
   }
 
@@ -2175,6 +2225,9 @@
     if (currentRemoved) {
       audio.pause();
       state.current = null;
+      state.substituteSource = null;
+      state.substituteOrigin = null;
+      state.substituteCandidates = [];
       state.index = -1;
       state.playing = false;
       setPlayIcon();
