@@ -252,7 +252,7 @@
     const r = parseRoute();
     markNav(r.name);
     view().scrollTop = 0;
-    $('#nowPlaying').classList.remove('open');
+    closeNowPlaying();
     try {
       switch (r.name) {
         case 'discover': await renderDiscover(); break;
@@ -961,6 +961,52 @@
     if (!state.current) return null;
     if (state.substituteSource && state.substituteOrigin) return state.substituteOrigin;
     return state.current;
+  }
+
+  /**
+   * 全屏歌词模式：隐藏封面、歌曲信息和控制区，把整个播放页让给歌词。
+   * 手机上默认封面会占掉大半屏，点封面进入歌词模式后能一次显示更多行。
+   */
+  function setLyricsFocus(on) {
+    const np = $('#nowPlaying');
+    if (!np) return;
+    const next = Boolean(on);
+    np.classList.toggle('lyrics-focus', next);
+    const art = $('#npArt');
+    if (art) {
+      art.setAttribute('aria-label', next ? '显示封面与播放控制' : '切换到全屏歌词');
+      art.setAttribute('aria-pressed', next ? 'true' : 'false');
+      art.title = next ? '显示封面与播放控制' : '点击切换到全屏歌词';
+    }
+    if (!next) return;
+    const box = $('#lyricScroll');
+    const active = box && box.querySelector('.lyric-line.active');
+    if (box && active) {
+      requestAnimationFrame(() => {
+        box.scrollTo({
+          top: active.offsetTop - box.clientHeight / 2 + active.clientHeight / 2,
+          behavior: 'smooth',
+        });
+      });
+    }
+  }
+
+  function openNowPlaying() {
+    setLyricsFocus(false);
+    const np = $('#nowPlaying');
+    if (np) np.classList.add('open');
+  }
+
+  function closeNowPlaying() {
+    const np = $('#nowPlaying');
+    if (np) np.classList.remove('open');
+    setLyricsFocus(false);
+  }
+
+  function toggleLyricsFocus() {
+    const np = $('#nowPlaying');
+    if (!np || !np.classList.contains('open')) return;
+    setLyricsFocus(!np.classList.contains('lyrics-focus'));
   }
 
   function updatePlayingRows() {
@@ -3170,19 +3216,31 @@
     $('#npNext').onclick = () => next();
     $('#btnPrev').onclick = prev;
     $('#npPrev').onclick = prev;
-    $('#npCover').onclick = () => $('#nowPlaying').classList.add('open');
+    $('#npCover').onclick = openNowPlaying;
     const npMeta = document.querySelector('.np-meta');
-    if (npMeta) npMeta.onclick = () => state.current && $('#nowPlaying').classList.add('open');
+    if (npMeta) npMeta.onclick = () => state.current && openNowPlaying();
+    const npArt = $('#npArt');
+    if (npArt) {
+      npArt.addEventListener('click', toggleLyricsFocus);
+      npArt.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleLyricsFocus();
+        }
+      });
+    }
+    const btnLyricsBack = $('#btnLyricsBack');
+    if (btnLyricsBack) btnLyricsBack.addEventListener('click', () => setLyricsFocus(false));
     const npQueue = $('#npQueue');
     if (npQueue)
       npQueue.onclick = () => {
-        $('#nowPlaying').classList.remove('open');
+        closeNowPlaying();
         $('#queueDrawer').classList.add('open');
       };
     const npLikeBig = $('#npLikeBig');
     if (npLikeBig) npLikeBig.onclick = () => state.current && platOf(state.current) === 'netease' && toggleLike(state.current.id);
-    $('#btnCloseNP').onclick = () => $('#nowPlaying').classList.remove('open');
-    $('#btnLyric').onclick = () => $('#nowPlaying').classList.add('open');
+    $('#btnCloseNP').onclick = closeNowPlaying;
+    $('#btnLyric').onclick = openNowPlaying;
     $('#npLike').onclick = () => state.current && platOf(state.current) === 'netease' && toggleLike(state.current.id);
     $('#btnSwap').onclick = () => openSwap(state.current);
     $('#npSwap').onclick = () => openSwap(state.current);
@@ -3522,7 +3580,7 @@
       else if (e.key === 'Escape') {
         closeModal('loginModal');
         closeModal('sourceModal');
-        $('#nowPlaying').classList.remove('open');
+        closeNowPlaying();
         $('#queueDrawer').classList.remove('open');
       }
     });

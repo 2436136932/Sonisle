@@ -210,9 +210,12 @@
 <div class="now-playing" id="nowPlaying">
   <div class="np-bg" id="npBg"></div>
   <div class="np-close"><button class="icon-btn" id="btnCloseNP"><svg><use href="#i-down"/></svg></button></div>
+  <button class="np-lyrics-back" id="btnLyricsBack" type="button" title="显示封面">
+    <svg><use href="#i-album"/></svg><span>显示封面</span>
+  </button>
   <div class="np-stage">
     <div class="np-left">
-      <div class="np-art" id="npArt"></div>
+      <div class="np-art" id="npArt" role="button" tabindex="0" aria-label="切换到全屏歌词" title="点击切换到全屏歌词"></div>
       <div class="np-song" id="npSongTitle">未在播放</div>
       <div class="np-artist" id="npSongArtist"></div>
       <div class="np-ctl">

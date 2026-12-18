@@ -762,13 +762,57 @@ input[type="range"].volume { width: 84px; flex: none; }
   background-size: cover;
   background-position: center;
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
+  cursor: pointer;
 }
+.np-art:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 4px; }
 .np-song { margin-top: 12px; font-size: 22px; font-weight: 800; text-align: center; letter-spacing: -0.2px; }
 .np-artist { font-size: 13px; color: var(--text-dim); text-align: center; }
 .np-ctl { display: flex; align-items: center; gap: 24px; margin-top: 12px; }
 .np-seek { display: flex; align-items: center; gap: 12px; width: 100%; max-width: 380px; }
 .np-seek .t { width: 40px; font-size: 11px; color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
 .np-right { min-width: 0; min-height: 0; }
+
+/* 全屏歌词：点封面进入歌词模式（隐藏封面与控制区，只留歌词） */
+.np-lyrics-back {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  z-index: 3;
+  display: none;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-full);
+  background: rgba(20, 24, 33, 0.72);
+  color: var(--text-dim);
+  font-size: 12px;
+  cursor: pointer;
+  backdrop-filter: blur(10px);
+}
+.np-lyrics-back svg { width: 15px; height: 15px; }
+.now-playing.lyrics-focus .np-lyrics-back { display: inline-flex; }
+.now-playing.lyrics-focus .np-stage {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0;
+}
+.now-playing.lyrics-focus .np-left { display: none; }
+.now-playing.lyrics-focus .np-right {
+  width: 100%;
+  max-width: 780px;
+  margin: 0 auto;
+  min-height: 0;
+}
+.now-playing.lyrics-focus .lyric-offset { display: none; }
+.now-playing.lyrics-focus .lyric-scroll {
+  height: auto;
+  flex: 1 1 auto;
+  padding: 30vh 0;
+}
+.now-playing.lyrics-focus .lyric-line { font-size: 18px; }
+.now-playing.lyrics-focus .lyric-line.active { font-size: 21px; }
 
 .lyric-scroll {
   height: min(66vh, 620px);
@@ -1210,6 +1254,10 @@ input[type="range"].volume { width: 84px; flex: none; }
   .np-ctl { margin-top: 2px; gap: 24px; }
   .np-seek { width: 100%; margin-top: 0; }
   .np-right { display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
+  .now-playing.lyrics-focus .np-stage { padding: 52px 16px 14px; }
+  .now-playing.lyrics-focus .lyric-scroll { padding: 32vh 0; }
+  .now-playing.lyrics-focus .lyric-line { font-size: 16.5px; line-height: 2; }
+  .now-playing.lyrics-focus .lyric-line.active { font-size: 19px; }
   .lyric-scroll {
     height: auto;
     flex: 1 1 auto;
