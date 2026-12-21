@@ -86,6 +86,7 @@
     substituteOrigin: null,
     substituteCandidates: [],
     topPlatform: 'netease',
+    libraryTab: 'netease',
     queueSearch: '',
     // 启动恢复队列后，等到首曲元数据加载完成再跳到这个位置（毫秒）。
     resumeSeekMs: 0,
@@ -737,16 +738,30 @@
 
   async function renderLibrary() {
     setHtml(loadingHtml());
-    const ne = state.platforms.netease.loggedIn;
-    const qqIn = state.platforms.qq.loggedIn;
-    const biliIn = state.platforms.bilibili.loggedIn;
+    const platforms = ['netease', 'qq', 'bilibili'];
+    const labels = { netease: '网易云', qq: 'QQ 音乐', bilibili: '哔哩哔哩' };
+    const active = platforms.includes(state.libraryTab) ? state.libraryTab : 'netease';
 
     let html = '<div class="section"><div class="section-head"><h2>我的音乐</h2>' +
       '<a class="more" href="#/likes">查看我喜欢 →</a></div>';
 
+    html += '<div class="tabs likes-tabs lib-tabs" id="libraryTabs">';
+    for (const key of platforms) {
+      const p = state.platforms[key] || {};
+      html +=
+        '<button class="tab' + (key === active ? ' active' : '') + '" data-library-tab="' + key + '">' +
+        '<span>' + labels[key] + '</span>' +
+        (p.loggedIn
+          ? '<span class="lt-count">' + esc((p.nickname || '已登录').slice(0, 8)) + '</span>'
+          : '<span class="lt-off">未登录</span>') +
+        '</button>';
+    }
+    html += '</div>';
+
     html += '<div class="acct-grid">';
     for (const key of ['netease', 'qq', 'bilibili']) {
       const p = state.platforms[key] || {};
+      if (key !== active) continue;
       html +=
         '<div class="acct-card">' +
         '<div class="acct-top">' + platTag(key) +
@@ -759,12 +774,15 @@
     }
     html += '</div></div>';
 
+    const ne = state.platforms.netease.loggedIn;
+    const qqIn = state.platforms.qq.loggedIn;
+    const biliIn = state.platforms.bilibili.loggedIn;
     if (!ne && !qqIn && !biliIn) {
       setHtml(html + '<div class="empty">登录任一平台后，这里会显示对应的收藏与歌单</div>');
       return;
     }
 
-    if (ne) {
+    if (active === 'netease' && ne) {
       const data = await api('/api/user/playlists?uid=' + state.platforms.netease.userId).catch(() => ({ playlists: [] }));
       const playlists = data.playlists || [];
       const liked = playlists.find((p) => p.name === '我喜欢的音乐');
@@ -775,7 +793,7 @@
       html += '</div></div>';
     }
 
-    if (qqIn) {
+    if (active === 'qq' && qqIn) {
       const data = await api('/api/favorites?platform=qq').catch(() => ({ songs: [], error: '' }));
       html += '<div class="section"><div class="section-head"><h2>QQ 音乐 · 我喜欢</h2>' +
         '<span class="more">' + (data.songs || []).length + ' 首</span></div>';
@@ -783,7 +801,7 @@
       html += '</div>';
     }
 
-    if (biliIn) {
+    if (active === 'bilibili' && biliIn) {
       const data = await api('/api/favorites?platform=bilibili').catch(() => ({ folders: [], error: '' }));
       html += '<div class="section"><div class="section-head"><h2>哔哩哔哩 · 收藏夹</h2>' +
         '<span class="more">' + (data.folders || []).length + ' 个</span></div><div class="grid-cards">';
@@ -797,6 +815,13 @@
 
     setHtml(html);
     window.__viewSongs = [];
+  }
+
+  function switchLibraryTab(tab) {
+    if (!['netease', 'qq', 'bilibili'].includes(tab) || state.libraryTab === tab) return;
+    state.libraryTab = tab;
+    saveUiPreference({ libraryTab: tab });
+    renderLibrary();
   }
 
   async function renderBiliFolder(id, name) {
@@ -1459,6 +1484,9 @@
       : DEFAULT_UI_PREFS.volume;
     state.repeat = state.settings.ui.repeat || DEFAULT_UI_PREFS.repeat;
     state.shuffle = Boolean(state.settings.ui.shuffle);
+    state.libraryTab = ['netease', 'qq', 'bilibili'].includes(state.settings.ui.libraryTab)
+      ? state.settings.ui.libraryTab
+      : 'netease';
     audio.volume = state.volume;
     audio.muted = state.volume === 0;
   }
@@ -3105,6 +3133,11 @@
       tabs.classList.toggle('is-stuck', tabs.getBoundingClientRect().top <= top + 1);
     }, { passive: true });
     view().addEventListener('click', async (e) => {
+      const libraryTab = e.target.closest('[data-library-tab]');
+      if (libraryTab) {
+        switchLibraryTab(libraryTab.dataset.libraryTab);
+        return;
+      }
       const likeTab = e.target.closest('[data-like-tab]');
       if (likeTab) {
         await switchLikesTab(likeTab.dataset.likeTab);

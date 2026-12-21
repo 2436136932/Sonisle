@@ -88,6 +88,7 @@ test('界面偏好写入 settings.json，服务重启后仍能读回', async () 
     repeat: 'one',
     shuffle: true,
     likesTab: 'qq',
+    libraryTab: 'qq',
     skipUpdate: '9.9.9',
     lyricOffsets: { 'netease:123': -500 },
   }

@@ -1338,6 +1338,14 @@ input[type="range"].volume { width: 84px; flex: none; }
   border-bottom-color: var(--line);
   box-shadow: 0 8px 20px rgba(0, 0, 0, 0.35);
 }
+.lib-tabs .lt-count {
+  max-width: 96px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: inline-block;
+  vertical-align: middle;
+}
 .likes-tabs .tab {
   display: inline-flex;
   align-items: center;

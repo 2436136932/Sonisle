@@ -237,6 +237,7 @@ const DEFAULT_UI_SETTINGS = {
   repeat: 'off',
   shuffle: false,
   likesTab: 'netease',
+  libraryTab: 'netease',
   skipUpdate: '',
   // key = 平台:歌曲 id，单位毫秒；随 settings.json 跟着便携目录迁移。
   lyricOffsets: {},
@@ -250,6 +251,7 @@ const CACHE_LIMIT_CHOICES = [100, 200, 400, 800, 1600];
 const QUALITY_CHOICES = ['standard', 'higher', 'exhigh', 'lossless', 'hires'];
 const REPEAT_CHOICES = ['off', 'all', 'one'];
 const LIKES_TAB_CHOICES = ['netease', 'qq', 'bilibili'];
+const LIBRARY_TAB_CHOICES = ['netease', 'qq', 'bilibili'];
 
 /**
  * 界面偏好以前存在 Electron 的 localStorage 里，但页面每次启动用随机端口，
@@ -268,6 +270,9 @@ function mergeUiSettings(raw, base) {
     likesTab: LIKES_TAB_CHOICES.includes(previous.likesTab)
       ? previous.likesTab
       : DEFAULT_UI_SETTINGS.likesTab,
+    libraryTab: LIBRARY_TAB_CHOICES.includes(previous.libraryTab)
+      ? previous.libraryTab
+      : DEFAULT_UI_SETTINGS.libraryTab,
     skipUpdate: typeof previous.skipUpdate === 'string' ? previous.skipUpdate.slice(0, 64) : '',
     lyricOffsets: previous.lyricOffsets && typeof previous.lyricOffsets === 'object'
       ? { ...previous.lyricOffsets }
@@ -282,6 +287,7 @@ function mergeUiSettings(raw, base) {
   if (REPEAT_CHOICES.includes(raw.repeat)) next.repeat = raw.repeat;
   if (typeof raw.shuffle === 'boolean') next.shuffle = raw.shuffle;
   if (LIKES_TAB_CHOICES.includes(raw.likesTab)) next.likesTab = raw.likesTab;
+  if (LIBRARY_TAB_CHOICES.includes(raw.libraryTab)) next.libraryTab = raw.libraryTab;
   if (typeof raw.skipUpdate === 'string') next.skipUpdate = raw.skipUpdate.slice(0, 64);
   if (raw.lyricOffsets && typeof raw.lyricOffsets === 'object' && !Array.isArray(raw.lyricOffsets)) {
     const offsets = {};
