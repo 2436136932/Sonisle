@@ -255,9 +255,14 @@ class NeteasePlatform(
     ): Result<List<PlatformPlaylist>> = withContext(Dispatchers.IO) {
         val userId = account().getOrNull()?.userId?.toLongOrNull()
             ?: return@withContext Result.failure(IllegalStateException("请先登录网易云音乐"))
-        AccountApi.userPlaylist(userId, UserPlaylistType.CREATE)
+        AccountApi.userPlaylist(
+            userId,
+            UserPlaylistType.CREATE,
+            offset = offset,
+            limit = limit,
+        )
             .map { response ->
-                response.data.playlist.drop(offset).take(limit).map { playlist ->
+                response.data.playlist.map { playlist ->
                     PlatformPlaylist(
                         platform = id,
                         platformId = playlist.id.toString(),

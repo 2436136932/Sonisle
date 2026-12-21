@@ -30,6 +30,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.navigation.NavController
 import com.rcmiku.music.R
 import com.rcmiku.music.constants.ncmCookieKey
+import com.rcmiku.music.platform.PlatformManager
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.utils.getDeviceID
 import com.rcmiku.music.utils.rememberPreference
@@ -37,6 +38,7 @@ import com.rcmiku.ncmapi.utils.CookieKeys
 import com.rcmiku.ncmapi.utils.CookieProvider
 import com.rcmiku.ncmapi.utils.json
 import com.rcmiku.ncmapi.utils.parseCookieString
+import com.rcmiku.ncmapi.platform.PlatformId
 
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -105,6 +107,8 @@ fun LoginScreen(
                                     cookieMap.addDeviceInfo()
                                     ncmCookie = json.encodeToString(cookieMap)
                                     CookieProvider.init(cookieMap)
+                                    // 新版账号层也存一份，否则重启后只剩旧键，账号页显示未登录。
+                                    PlatformManager.saveSession(PlatformId.NETEASE, cookieMap)
                                     view?.clearCache(true)
                                     navController.navigate(Screen.Home.route)
                                 }

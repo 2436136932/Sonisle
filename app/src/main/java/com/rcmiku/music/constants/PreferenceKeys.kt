@@ -20,3 +20,8 @@ val autoCheckUpdateKey = booleanPreferencesKey("autoCheckUpdate")
 
 /** The newest release tag the user has already been told about, so it is not shown twice. */
 val lastNotifiedVersionKey = stringPreferencesKey("lastNotifiedVersion")
+
+/** 网易云「我的」页缓存；退出登录时必须清掉，避免下一个账号看到旧账号数据。 */
+val cachedUserInfoKey = stringPreferencesKey("cachedUserInfo")
+val cachedFavoriteSongKey = stringPreferencesKey("cachedFavoriteSong")
+val cachedUserPlaylistsKey = stringPreferencesKey("cachedUserPlaylists")

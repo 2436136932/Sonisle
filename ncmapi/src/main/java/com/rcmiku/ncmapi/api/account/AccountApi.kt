@@ -59,9 +59,14 @@ object AccountApi {
 
     suspend fun userPlaylist(
         userId: Long,
-        userPlaylistType: UserPlaylistType
+        userPlaylistType: UserPlaylistType,
+        offset: Int = 0,
+        limit: Int = 100,
     ): Result<UserPlaylistResponse> {
-        val result = apiGet<UserPlaylistRawResponse>("/user/playlist", mapOf("uid" to userId))
+        val result = apiGet<UserPlaylistRawResponse>(
+            "/user/playlist",
+            mapOf("uid" to userId, "offset" to offset, "limit" to limit),
+        )
         return result.map { raw ->
             UserPlaylistResponse(data = UserPlaylistData(playlist = raw.playlist.map { it.toPlaylist() }))
         }

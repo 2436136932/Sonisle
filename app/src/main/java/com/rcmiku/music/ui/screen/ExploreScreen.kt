@@ -53,11 +53,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavHostController
 import com.rcmiku.music.R
 import com.rcmiku.music.platform.PlatformManager
 import com.rcmiku.music.platform.toMediaItem
 import com.rcmiku.music.playback.PlayerController
+import com.rcmiku.music.ui.components.ListItem
+import com.rcmiku.music.ui.components.ListThumbnailImage
 import com.rcmiku.music.ui.components.NavigationTitle
 import com.rcmiku.music.ui.components.PlaybackSourceDialog
 import com.rcmiku.music.ui.components.TopBar
@@ -67,6 +72,7 @@ import com.rcmiku.music.ui.navigation.PlaylistNav
 import com.rcmiku.music.ui.navigation.Screen
 import com.rcmiku.music.viewModel.ExploreScreenViewModel
 import com.rcmiku.ncmapi.platform.PlatformId
+import com.rcmiku.ncmapi.platform.PlatformPlaylist
 import com.rcmiku.ncmapi.platform.PlatformTrack
 import com.rcmiku.ncmapi.platform.PlaybackSource
 import kotlinx.coroutines.Dispatchers
@@ -105,6 +111,8 @@ fun ExploreScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
     var tracks by remember { mutableStateOf<List<PlatformTrack>>(emptyList()) }
+    // 网易云「我喜欢」先列歌单，点进歌单再看歌曲（与网页端「我的音乐」一致）。
+    var playlists by remember { mutableStateOf<List<PlatformPlaylist>>(emptyList()) }
     var error by remember { mutableStateOf<String?>(null) }
     var loggedIn by remember { mutableStateOf(false) }
     var pendingSource by remember { mutableStateOf<Pair<PlatformTrack, PlaybackSource>?>(null) }
@@ -127,15 +135,47 @@ fun ExploreScreen(
     // 分页：收藏可能远超一页，必须能继续加载，否则只显示前 50 首。
     var loadingMore by remember { mutableStateOf(false) }
     var endReached by remember { mutableStateOf(false) }
+    // 从账号页返回时重新加载：登录 / 退出后这里可能还停在旧状态。
+    var resumeTick by remember { mutableStateOf(0) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(lifecycleOwner) {
+        // 首次进入由 selected/feed 的 LaunchedEffect 负责加载，这里只处理再次回到前台。
+        var first = true
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            if (first) first = false else resumeTick++
+        }
+    }
 
     suspend fun load() {
         loading = true
         error = null
         tracks = emptyList()
+        playlists = emptyList()
         folderTracks = null
         endReached = false
+        loggedIn = withContext(Dispatchers.IO) {
+            PlatformManager.platform(selected)?.isLoggedIn() == true
+        }
+        // 未登录时不必请求接口，界面会显示登录入口。
+        if (feed == ExploreFeed.FAVORITES && !loggedIn) {
+            loading = false
+            return
+        }
+        if (selected == PlatformId.NETEASE && feed == ExploreFeed.FAVORITES) {
+            val result = withContext(Dispatchers.IO) {
+                PlatformManager.userPlaylists(selected, 0, 100)
+            }
+            result.fold(
+                onSuccess = {
+                    playlists = it
+                    endReached = true
+                },
+                onFailure = { error = it.message ?: "歌单加载失败" },
+            )
+            loading = false
+            return
+        }
         val result = withContext(Dispatchers.IO) {
-            loggedIn = PlatformManager.platform(selected)?.isLoggedIn() == true
             when (feed) {
                 ExploreFeed.HOT -> PlatformManager.hotTracks(selected, 0, FAVORITE_PAGE)
                 ExploreFeed.FAVORITES -> PlatformManager.favorites(selected, 0, FAVORITE_PAGE)
@@ -154,6 +194,7 @@ fun ExploreScreen(
 
     /** 追加下一页。收藏夹与「我喜欢」各自用不同的单页上限。 */
     fun loadMore() {
+        if (selected == PlatformId.NETEASE && feed == ExploreFeed.FAVORITES) return
         if (loadingMore || endReached || loading) return
         val currentFolder = folderTracks
         scope.launch {
@@ -226,7 +267,7 @@ fun ExploreScreen(
         }
     }
 
-    LaunchedEffect(selected, feed) { load() }
+    LaunchedEffect(selected, feed, resumeTick) { load() }
 
     /**
      * 解析播放地址并开始播放。
@@ -521,6 +562,43 @@ fun ExploreScreen(
                         Spacer(Modifier.height(12.dp))
                         TextButton(onClick = { scope.launch { load() } }) {
                             Text(stringResource(R.string.retry))
+                        }
+                    }
+                }
+
+                selected == PlatformId.NETEASE && feed == ExploreFeed.FAVORITES -> {
+                    if (playlists.isEmpty()) {
+                        item {
+                            Box(
+                                Modifier.fillMaxWidth().padding(24.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "这个账号还没有歌单",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    } else {
+                        items(playlists, key = { it.stableKey }) { playlist ->
+                            ListItem(
+                                title = playlist.name,
+                                subtitle = stringResource(R.string.track_count, playlist.trackCount),
+                                thumbnailContent = { ListThumbnailImage(playlist.coverUrl) },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        playlist.platformId.toLongOrNull()?.let { id ->
+                                            navController.navigate(
+                                                PlaylistNav(
+                                                    playlistId = id,
+                                                    limit = playlist.trackCount.coerceAtLeast(1),
+                                                )
+                                            )
+                                        }
+                                    },
+                            )
                         }
                     }
                 }

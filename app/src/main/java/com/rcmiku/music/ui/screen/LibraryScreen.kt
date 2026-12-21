@@ -66,6 +66,8 @@ fun LibraryScreen(
 
     LaunchedEffect(ncmCookie) {
         if (ncmCookie.isNotEmpty()) {
+            // 换号后先把内存里的旧账号数据清掉，再取新账号资料。
+            libraryScreenViewModel.clear()
             libraryScreenViewModel.fetchUserInfo()
         } else {
             libraryScreenViewModel.clear()

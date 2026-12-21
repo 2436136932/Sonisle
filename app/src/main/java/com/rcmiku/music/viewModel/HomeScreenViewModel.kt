@@ -3,6 +3,7 @@ package com.rcmiku.music.viewModel
 import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.account.AccountApi
@@ -17,7 +18,10 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -94,6 +98,18 @@ class HomeScreenViewModel @Inject constructor(@ApplicationContext private val co
             fetchRecommendSongs()
             fetchRecommendPlaylist()
             fetchFavoriteSongIds()
+        }
+        // 登录 / 退出 / 换号后刷新推荐与红心状态，跳过初始值避免重复请求。
+        viewModelScope.launch {
+            context.dataStore.data
+                .map { it[ncmCookieKey] }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect {
+                    fetchRecommendSongs()
+                    fetchRecommendPlaylist()
+                    fetchFavoriteSongIds()
+                }
         }
     }
 

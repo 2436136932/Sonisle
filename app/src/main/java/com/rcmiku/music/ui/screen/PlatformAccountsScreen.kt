@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
+import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -49,16 +50,28 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.datastore.preferences.core.edit
 import androidx.navigation.NavController
 import com.rcmiku.music.R
+import com.rcmiku.music.constants.cachedFavoriteSongKey
+import com.rcmiku.music.constants.cachedUserInfoKey
+import com.rcmiku.music.constants.cachedUserPlaylistsKey
+import com.rcmiku.music.constants.ncmCookieKey
+import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.platform.PlatformManager
+import com.rcmiku.music.utils.FavoriteSongIdsUtil
+import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.platform.PlatformAccountState
 import com.rcmiku.ncmapi.platform.PlatformId
 import com.rcmiku.ncmapi.utils.CookieKeys
+import com.rcmiku.ncmapi.utils.CookieProvider
+import com.rcmiku.ncmapi.utils.json
 import com.rcmiku.ncmapi.utils.parseCookieString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 
 /**
  * 多平台账号页。
@@ -75,6 +88,50 @@ fun PlatformAccountsScreen(navController: NavController) {
     var loading by remember { mutableStateOf(true) }
     var loginTarget by remember { mutableStateOf<PlatformId?>(null) }
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
+
+    /**
+     * 清掉 WebView 里的旧登录态，否则重新打开登录页还是原账号。
+     *
+     * 各平台的持久会话都在 DataStore 里，WebView Cookie 只用于登录流程，
+     * 因此这里整体清理，不按域名逐个删（子域太多，漏一个就会带着旧票据）。
+     */
+    fun clearWebViewCookies() {
+        val manager = CookieManager.getInstance()
+        manager.removeAllCookies(null)
+        manager.flush()
+    }
+
+    /** 网易云退出 / 换号前清理旧账号留下的本地数据。 */
+    suspend fun clearNeteaseLegacyData() {
+        withContext(Dispatchers.IO) {
+            PlatformManager.logout(PlatformId.NETEASE)
+            CookieProvider.clear()
+            context.dataStore.edit { prefs ->
+                prefs.remove(ncmCookieKey)
+                prefs.remove(userIdKye)
+                prefs.remove(cachedUserInfoKey)
+                prefs.remove(cachedFavoriteSongKey)
+                prefs.remove(cachedUserPlaylistsKey)
+            }
+            FavoriteSongIdsUtil.updateSongIds(context, emptyList())
+        }
+    }
+
+    /** 登录成功后同步旧版 Cookie 键，保证依赖它的页面立刻刷新。 */
+    suspend fun syncNeteaseLegacySession() {
+        withContext(Dispatchers.IO) {
+            val session = PlatformManager.sessionOf(PlatformId.NETEASE)
+            if (session[CookieKeys.MUSIC_U].isNullOrBlank()) return@withContext
+            CookieProvider.init(session)
+            val userId = com.rcmiku.ncmapi.api.account.AccountApi.account()
+                .getOrNull()?.profile?.userId ?: 0L
+            context.dataStore.edit { prefs ->
+                prefs[ncmCookieKey] = json.encodeToString(session)
+                if (userId > 0) prefs[userIdKye] = userId
+            }
+        }
+    }
 
     suspend fun refresh() {
         loading = true
@@ -87,10 +144,18 @@ fun PlatformAccountsScreen(navController: NavController) {
     if (loginTarget != null) {
         PlatformLoginWebView(
             platform = loginTarget!!,
-            onBack = { loginTarget = null },
-            onSuccess = {
+            onBack = {
                 loginTarget = null
                 scope.launch { refresh() }
+            },
+            onSuccess = { loggedInPlatform ->
+                scope.launch {
+                    if (loggedInPlatform == PlatformId.NETEASE) {
+                        syncNeteaseLegacySession()
+                    }
+                    loginTarget = null
+                    refresh()
+                }
             },
         )
         return
@@ -135,8 +200,17 @@ fun PlatformAccountsScreen(navController: NavController) {
                     state = state,
                     onLogin = { loginTarget = platform },
                     onLogout = {
-                        PlatformManager.logout(platform)
-                        scope.launch { refresh() }
+                        scope.launch {
+                            withContext(Dispatchers.IO) {
+                                if (platform == PlatformId.NETEASE) {
+                                    clearNeteaseLegacyData()
+                                } else {
+                                    PlatformManager.logout(platform)
+                                }
+                            }
+                            if (platform == PlatformId.NETEASE) clearWebViewCookies()
+                            refresh()
+                        }
                     },
                 )
             }
@@ -214,14 +288,32 @@ private fun PlatformAccountCard(
 private fun PlatformLoginWebView(
     platform: PlatformId,
     onBack: () -> Unit,
-    onSuccess: () -> Unit,
+    onSuccess: (PlatformId) -> Unit,
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     var webView: WebView? = null
     var status by remember { mutableStateOf("") }
+    // 登录成功只处理一次，避免页面多次回调重复写会话。
+    var completed by remember { mutableStateOf(false) }
+    // Cookie 清理是异步的，清完再加载登录页，避免旧票据被带进新会话。
+    var cookiesCleared by remember { mutableStateOf(false) }
     // 防止 OAuth 回调重复上报同一个 code。
     var codeSubmitted by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    LaunchedEffect(platform) {
+        withContext(Dispatchers.Main) {
+            suspendCancellableCoroutine<Unit> { continuation ->
+                CookieManager.getInstance().removeAllCookies {
+                    CookieManager.getInstance().flush()
+                    continuation.resume(Unit)
+                }
+            }
+            // 登录页可能把账号信息存在 localStorage，一并清掉。
+            WebStorage.getInstance().deleteAllData()
+        }
+        cookiesCleared = true
+    }
 
     /**
      * 判断登录是否真正成功。
@@ -276,11 +368,13 @@ private fun PlatformLoginWebView(
                 actions = {
                     TextButton(
                         onClick = {
+                            if (completed) return@TextButton
                             val cookies = collectCookies()
                             if (requiredCookiesPresent(cookies)) {
+                                completed = true
                                 PlatformManager.saveSession(platform, cookies)
                                 Toast.makeText(context, "登录成功", Toast.LENGTH_SHORT).show()
-                                onSuccess()
+                                onSuccess(platform)
                             } else {
                                 // 把实际抓到的 Cookie 名显示出来，避免只能靠猜判断失败原因。
                                 val names = cookies.keys.sorted().joinToString(", ")
@@ -305,6 +399,12 @@ private fun PlatformLoginWebView(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error,
                 )
+            }
+            if (!cookiesCleared) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+                return@Column
             }
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
@@ -341,9 +441,11 @@ private fun PlatformLoginWebView(
                             override fun onPageFinished(view: WebView?, url: String?) {
                                 val cookies = collectCookies()
                                 if (requiredCookiesPresent(cookies)) {
+                                    if (completed) return
+                                    completed = true
                                     PlatformManager.saveSession(platform, cookies)
                                     Toast.makeText(ctx, "登录成功", Toast.LENGTH_SHORT).show()
-                                    onSuccess()
+                                    onSuccess(platform)
                                     return
                                 }
 

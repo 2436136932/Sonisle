@@ -52,7 +52,6 @@ import com.rcmiku.music.R
 import com.rcmiku.music.constants.AlbumThumbnailSize
 import com.rcmiku.music.constants.DURATION_EXIT_SHORT
 import com.rcmiku.music.constants.ListItemHeight
-import com.rcmiku.music.constants.ncmCookieKey
 import com.rcmiku.music.data.favoriteSongIdsDatastore
 import com.rcmiku.music.extensions.playMediaAtId
 import com.rcmiku.music.extensions.setPlaylist
@@ -64,7 +63,6 @@ import com.rcmiku.music.ui.components.SongListItem
 import com.rcmiku.music.ui.components.SongMenuBottomSheet
 import com.rcmiku.music.ui.components.TopBar
 import com.rcmiku.music.ui.navigation.PlaylistNav
-import com.rcmiku.music.utils.rememberPreference
 import com.rcmiku.music.viewModel.HomeScreenViewModel
 import com.rcmiku.ncmapi.model.Song
 import kotlinx.coroutines.delay
@@ -84,7 +82,6 @@ fun HomeScreen(
     val gridState = rememberLazyGridState()
     val mediaController = LocalPlayerController.current.controller
     val playerState = LocalPlayerState.current
-    val ncmCookie by rememberPreference(ncmCookieKey, "")
     val isPlaying = playerState?.isPlaying == true
     val currentMediaId = playerState?.currentMediaItem?.originNetEaseId()
     var openBottomSheet by rememberSaveable { mutableStateOf(false) }

@@ -3,7 +3,9 @@ package com.rcmiku.music.viewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
+import com.rcmiku.music.constants.cachedFavoriteSongKey
+import com.rcmiku.music.constants.cachedUserInfoKey
+import com.rcmiku.music.constants.cachedUserPlaylistsKey
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.ncmapi.api.account.AccountApi
 import com.rcmiku.ncmapi.api.account.UserPlaylistType
@@ -27,9 +29,6 @@ import javax.inject.Inject
 class LibraryScreenViewModel @Inject constructor(
     @dagger.hilt.android.qualifiers.ApplicationContext private val context: android.content.Context
 ) : ViewModel() {
-    private val cachedUserInfoKey = stringPreferencesKey("cachedUserInfo")
-    private val cachedFavoriteSongKey = stringPreferencesKey("cachedFavoriteSong")
-    private val cachedUserPlaylistsKey = stringPreferencesKey("cachedUserPlaylists")
     private val _userInfo = MutableStateFlow<UserInfoBatch?>(null)
     val userInfo: StateFlow<UserInfoBatch?> = _userInfo.asStateFlow()
 
