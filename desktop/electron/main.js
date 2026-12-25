@@ -10,7 +10,19 @@ const crypto = require('node:crypto')
 const net = require('node:net')
 const fs = require('node:fs')
 const http = require('node:http')
+const https = require('node:https')
 const path = require('node:path')
+const {
+  QQ_GATEWAY,
+  platformLoginOptions,
+  cookieJarFromElectron,
+  cookieHeader,
+  loginCookiesReady,
+  extractQqAuthCode,
+  buildQqExchangePayload,
+  parseQqLoginResponse,
+  parseSetCookie,
+} = require('./platform-login.js')
 
 const isPackaged = app.isPackaged
 // 每次启动生成一个随机令牌，只交给本窗口的 preload 与内置服务。
@@ -101,6 +113,9 @@ let mainWindow = null
 let quitting = false
 let logStream = null
 let logDir = null
+let currentServerPort = 0
+let platformLoginWindow = null
+const touchEmulationReady = new WeakSet()
 // 退出时要用它定位待替换的更新文件。
 let lastDataDir = null
 
@@ -140,6 +155,399 @@ function writeLog(line) {
   }
 }
 
+/**
+ * 调本机内置服务的 JSON 接口。
+ *
+ * 登录 Cookie 只从主进程直接写入内置服务，不经过渲染页，也不写日志。
+ */
+function postLocalJson(pathname, payload) {
+  return new Promise((resolve, reject) => {
+    if (!currentServerPort) {
+      reject(new Error('内置服务尚未就绪'))
+      return
+    }
+    const body = Buffer.from(JSON.stringify(payload || {}), 'utf8')
+    const req = http.request(
+      {
+        host: '127.0.0.1',
+        port: currentServerPort,
+        path: pathname,
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/json',
+          'Content-Length': body.length,
+          'X-Sonisle-Token': apiToken,
+        },
+      },
+      (res) => {
+        const chunks = []
+        res.on('data', (chunk) => chunks.push(chunk))
+        res.on('end', () => {
+          let parsed = null
+          try {
+            parsed = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          } catch {
+            /* 下面统一报错 */
+          }
+          if (res.statusCode >= 400 || !parsed) {
+            reject(
+              new Error(
+                (parsed && (parsed.error || parsed.message)) ||
+                  `内置服务返回 HTTP ${res.statusCode}`
+              )
+            )
+            return
+          }
+          resolve(parsed)
+        })
+      }
+    )
+    req.setTimeout(20000, () => req.destroy(new Error('内置服务响应超时')))
+    req.on('error', reject)
+    req.end(body)
+  })
+}
+
+function exchangeQqLoginCode(code, cookie) {
+  return new Promise((resolve) => {
+    const body = buildQqExchangePayload(code)
+    const req = https.request(
+      QQ_GATEWAY,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(body),
+          Referer: 'https://y.qq.com/',
+          Origin: 'https://y.qq.com',
+          Cookie: cookie || '',
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ' +
+            '(KHTML, like Gecko) Chrome/130.0.6723.191 Safari/537.36',
+        },
+      },
+      (res) => {
+        const chunks = []
+        res.on('data', (chunk) => chunks.push(chunk))
+        res.on('end', () => {
+          const text = Buffer.concat(chunks).toString('utf8')
+          const setCookies = res.headers['set-cookie'] || []
+          resolve({ statusCode: res.statusCode || 0, text, setCookies })
+        })
+      }
+    )
+    req.setTimeout(20000, () => req.destroy(new Error('QQ 票据换取超时')))
+    req.on('error', (err) => {
+      writeLog(`qq code exchange failed: ${err && err.message ? err.message : err}`)
+      resolve({ statusCode: 0, text: '', setCookies: [] })
+    })
+    req.end(body)
+  })
+}
+
+async function applyQqSetCookies(ses, lines) {
+  for (const line of lines || []) {
+    const details = parseSetCookie(line, 'y.qq.com')
+    if (!details) continue
+    try {
+      await ses.cookies.set(details)
+    } catch (err) {
+      writeLog(`qq set-cookie apply failed: ${err && err.message ? err.message : err}`)
+    }
+  }
+}
+
+/**
+ * 给登录窗口开启触摸模拟。
+ *
+ * 网易云手机 H5 的滑块/拼图人机验证只监听 touchstart / touchmove / touchend；
+ * Electron 窗口默认只产生鼠标事件，所以按住拖动没有反应。通过 DevTools
+ * 协议在鼠标输入时同步生成触摸事件，同时保留正常鼠标点击。
+ */
+async function enableTouchEmulation(contents) {
+  if (contents.isDestroyed() || touchEmulationReady.has(contents)) return
+  try {
+    if (!contents.debugger.isAttached()) contents.debugger.attach('1.3')
+    await contents.debugger.sendCommand('Emulation.setTouchEmulationEnabled', {
+      enabled: true,
+      maxTouchPoints: 1,
+    })
+    await contents.debugger.sendCommand('Emulation.setEmitTouchEventsForMouse', {
+      enabled: true,
+      configuration: 'desktop',
+    })
+    touchEmulationReady.add(contents)
+    writeLog('platform login: touch emulation enabled')
+  } catch (err) {
+    writeLog(`platform login: touch emulation failed: ${err && err.message ? err.message : err}`)
+  }
+}
+
+/**
+ * 在独立登录窗口中打开平台官方登录页。
+ *
+ * 网易云：手机 H5（官方页面自己处理扫码 / 手机号验证码 / 密码），默认手机 UA。
+ * QQ 音乐：QQ 互联 OAuth，登录后拦截回调 code，换票并把响应 Cookie 写回 session。
+ * 登录窗口使用独立内存分区，每次打开前清空，成功后自动关闭并导入主服务。
+ */
+async function openPlatformLogin(platform) {
+  let options
+  try {
+    options = platformLoginOptions(platform, process.versions.chrome)
+  } catch (err) {
+    return { ok: false, error: String((err && err.message) || err) }
+  }
+
+  const partition = `sonisle-login-${platform}`
+  const ses = session.fromPartition(partition)
+  try {
+    await ses.clearStorageData()
+    await ses.clearCache()
+  } catch (err) {
+    writeLog(`platform login clear storage failed: ${err && err.message ? err.message : err}`)
+  }
+  try {
+    ses.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  } catch {
+    /* 老版本 Electron 没有这个钩子也不影响登录 */
+  }
+
+  const win = new BrowserWindow({
+    parent: mainWindow || undefined,
+    modal: Boolean(mainWindow),
+    show: false,
+    width: options.width,
+    height: options.height,
+    minWidth: options.minWidth,
+    minHeight: options.minHeight,
+    backgroundColor: '#ffffff',
+    title: options.title,
+    autoHideMenuBar: true,
+    webPreferences: {
+      partition,
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+  })
+  platformLoginWindow = win
+  try {
+    win.removeMenu()
+  } catch {
+    /* 无菜单时忽略 */
+  }
+  win.webContents.setUserAgent(options.userAgent)
+  writeLog(`platform login open: platform=${platform}`)
+
+  return new Promise((resolve) => {
+    let finished = false
+    let finalizing = false
+    let codeHandled = false
+    let pollTimer = null
+    let timeoutTimer = null
+
+    const cleanup = () => {
+      if (pollTimer) clearInterval(pollTimer)
+      if (timeoutTimer) clearTimeout(timeoutTimer)
+      pollTimer = null
+      timeoutTimer = null
+      if (platformLoginWindow === win) platformLoginWindow = null
+    }
+    const finish = (result) => {
+      if (finished) return
+      finished = true
+      cleanup()
+      const error = result && result.error ? `: ${String(result.error).slice(0, 160)}` : ''
+      writeLog(`platform login finish: platform=${platform} ok=${Boolean(result && result.ok)}${error}`)
+      resolve(result)
+      if (!win.isDestroyed()) {
+        try {
+          win.close()
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
+    const finalize = async (jar) => {
+      if (finalizing || finished) return
+      finalizing = true
+      try {
+        const result = await postLocalJson(options.importPath, {
+          cookie: cookieHeader(jar),
+          replace: true,
+        })
+        if (result && result.ok) {
+          finish({ ok: true, profile: result.profile || null })
+        } else {
+          finish({
+            ok: false,
+            error: (result && (result.error || result.message)) || '登录 Cookie 校验失败',
+          })
+        }
+      } catch (err) {
+        finish({ ok: false, error: String((err && err.message) || err) })
+      }
+    }
+
+    const checkCookies = async () => {
+      if (finished || finalizing) return
+      let cookies = []
+      try {
+        cookies = await ses.cookies.get({})
+      } catch {
+        return
+      }
+      const jar = cookieJarFromElectron(cookies)
+      if (loginCookiesReady(platform, jar)) await finalize(jar)
+    }
+
+    const handleQqCode = async (rawUrl) => {
+      if (platform !== 'qq' || finished || codeHandled) return
+      const code = extractQqAuthCode(rawUrl)
+      if (!code) return
+      codeHandled = true
+      writeLog('platform login qq auth code captured')
+      let authJar = {}
+      try {
+        authJar = cookieJarFromElectron(await ses.cookies.get({}))
+      } catch {
+        /* 继续用空 Cookie 尝试，失败会走页面自身换票兜底 */
+      }
+      authJar.login_type = '1'
+      const exchanged = await exchangeQqLoginCode(code, cookieHeader(authJar))
+      const parsed = parseQqLoginResponse(exchanged.text, exchanged.statusCode)
+      if (parsed.ok) {
+        await applyQqSetCookies(ses, exchanged.setCookies)
+        const merged = Object.assign({}, authJar, parsed.cookies)
+        if (loginCookiesReady('qq', merged)) {
+          await finalize(merged)
+          return
+        }
+      }
+      writeLog(
+        `platform login qq exchange failed: status=${exchanged.statusCode} ` +
+          `code=${parsed.code} message=${parsed.error || 'unknown'}`
+      )
+      // 别抢在官方回调页自己的换票脚本之前关闭窗口：等 2.5 秒让页面
+      // 把可能已下发的 Cookie 落盘，再检查一次。
+      setTimeout(async () => {
+        if (finished || finalizing) return
+        await checkCookies()
+        if (!finished && !finalizing) {
+          finish({
+            ok: false,
+            error:
+              'QQ 登录凭据换取失败' +
+              (parsed.code ? `（${parsed.code}）` : '') +
+              '，请重试',
+          })
+        }
+      }, 2500)
+      return
+    }
+
+    const watchWebContents = (contents) => {
+      contents.setUserAgent(options.userAgent)
+      // 必须等导航真正开始、renderer target 可用后再开触摸模拟；
+      // 在 loadURL 之前 await debugger 命令会一直等不到 target，窗口不会显示。
+      contents.on('did-start-navigation', (_event, _url, _isInPlace, isMainFrame) => {
+        if (platform === 'netease' && isMainFrame) enableTouchEmulation(contents)
+      })
+      contents.on('will-navigate', (event, url) => {
+        try {
+          const protocol = new URL(url).protocol
+          if (protocol !== 'http:' && protocol !== 'https:' && protocol !== 'about:') {
+            event.preventDefault()
+            return
+          }
+        } catch {
+          return
+        }
+        if (platform === 'qq') handleQqCode(url)
+      })
+      contents.on('will-redirect', (_event, url) => {
+        if (platform === 'qq') handleQqCode(url)
+      })
+      contents.on('did-navigate', (_event, url) => {
+        if (platform === 'qq') handleQqCode(url)
+      })
+      contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+        if (isMainFrame && platform === 'qq') handleQqCode(url)
+      })
+      contents.on('did-finish-load', () => {
+        if (platform === 'netease') enableTouchEmulation(contents)
+        if (platform === 'qq') handleQqCode(contents.getURL())
+      })
+    }
+
+    watchWebContents(win.webContents)
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      try {
+        const protocol = new URL(url).protocol
+        if (protocol !== 'http:' && protocol !== 'https:') return { action: 'deny' }
+      } catch {
+        return { action: 'deny' }
+      }
+      return {
+        action: 'allow',
+        overrideBrowserWindowOptions: {
+          parent: win,
+          modal: false,
+          autoHideMenuBar: true,
+          width: Math.min(640, options.width),
+          height: Math.min(760, options.height),
+          title: options.title,
+          webPreferences: {
+            session: ses,
+            nodeIntegration: false,
+            contextIsolation: true,
+            sandbox: true,
+          },
+        },
+      }
+    })
+    win.webContents.on('did-create-window', (child) => {
+      try {
+        child.removeMenu()
+      } catch {
+        /* ignore */
+      }
+      watchWebContents(child.webContents)
+    })
+    win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, _url, isMainFrame) => {
+      if (!finished && isMainFrame && errorCode !== -3) {
+        writeLog(`platform login load failed: code=${errorCode} desc=${errorDescription}`)
+      }
+    })
+    win.once('ready-to-show', () => {
+      if (!finished && !win.isDestroyed()) win.show()
+    })
+    win.on('closed', () => {
+      if (!finished) {
+        finished = true
+        cleanup()
+        writeLog(`platform login cancelled: platform=${platform}`)
+        resolve({ ok: false, error: '已取消登录' })
+      }
+    })
+
+    pollTimer = setInterval(checkCookies, 1200)
+    timeoutTimer = setTimeout(() => {
+      finish({ ok: false, error: '登录超时，请重试' })
+    }, 10 * 60 * 1000)
+    win.loadURL(options.url).catch((err) => {
+      if (!finished) {
+        finish({
+          ok: false,
+          error: `打开官方登录页失败：${(err && err.message) || err}`,
+        })
+      }
+    })
+  })
+}
+
 function registerIpc() {
   ipcMain.handle('open-log-folder', async () => {
     if (!logDir) return { ok: false, error: '日志目录不可用' }
@@ -172,6 +580,16 @@ function registerIpc() {
       writeLog(`clear cache failed: ${err && err.message}`)
       return { ok: false, error: String((err && err.message) || err) }
     }
+  })
+  ipcMain.handle('platform-login', async (_event, platform) => {
+    if (platform !== 'netease' && platform !== 'qq') {
+      return { ok: false, error: '不支持的登录平台' }
+    }
+    if (platformLoginWindow && !platformLoginWindow.isDestroyed()) {
+      platformLoginWindow.focus()
+      return { ok: false, error: '请先在已打开的登录窗口中完成登录' }
+    }
+    return openPlatformLogin(platform)
   })
 }
 
@@ -387,6 +805,7 @@ if (!gotLock) {
       initLogging(dataDir)
       registerIpc()
       const port = await findFreePort()
+      currentServerPort = port
       startServer(port, dataDir)
       await waitForHealth(port)
       await createWindow(port, dataDir)

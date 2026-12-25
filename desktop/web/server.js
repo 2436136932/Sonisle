@@ -1764,6 +1764,9 @@ async function handleApi(req, res, url) {
     case '/login/qq': {
       if (method !== 'POST') return sendJson(res, 405, { ok: false, error: 'POST only' });
       const body = await readJsonBody(req);
+      // Electron 官方登录窗口拿到的是一整套新账号 Cookie，先清旧账号，
+      // 避免上一个账号的 qm_keyst / uin 混进来。
+      if (body.replace === true) sessions.clear('qq');
       const count = sessions.importRaw('qq', body.cookie || '');
       if (!count) return sendJson(res, 400, { ok: false, error: 'cookie 为空或格式不对' });
       const acct = qq.account(sessions.get('qq'));
@@ -1945,6 +1948,7 @@ async function handleApi(req, res, url) {
       const raw = String(body.cookie || '').trim();
       if (!raw) return sendJson(res, 400, { ok: false, error: 'cookie 为空' });
       // 允许只粘 MUSIC_U：__csrf 只是防 CSRF 的配对串，没有时本地生成一个即可
+      if (body.replace === true) client.store.clear();
       const count = client.store.importRaw(raw);
       if (!count) return sendJson(res, 400, { ok: false, error: 'cookie 格式不对，至少要包含 MUSIC_U=…' });
       if (!client.store.has('MUSIC_U')) {

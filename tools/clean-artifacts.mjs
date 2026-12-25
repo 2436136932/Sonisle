@@ -82,7 +82,7 @@ function publish(source, targetName) {
 prune(distRoot, 'dist')
 // 便携版把数据写在 exe 同目录，从 dist 里试运行一次就会留下 data/。
 // 那是运行痕迹不是产物，一并清掉；下次运行会重新生成。
-for (const trace of ['data', 'Sonisle-app']) {
+for (const trace of ['data', 'Sonisle-app', 'Sonisle-app.old', 'Sonisle-app.new']) {
   const p = join(distRoot, trace)
   if (existsSync(p)) {
     rmSync(p, { recursive: true, force: true })
@@ -105,6 +105,9 @@ for (const junk of [
   'builder-debug.yml',
   'builder-effective-config.yaml',
   'data',
+  'Sonisle-app',
+  'Sonisle-app.old',
+  'Sonisle-app.new',
 ]) {
   const p = join(distDesktop, junk)
   if (existsSync(p)) {

@@ -318,7 +318,7 @@
     if (!anyLogged) {
       html +=
         '<div class="login-banner">' +
-        '<div class="lb-text"><b>还没登录？</b><span>三个平台账号互相独立：网易云扫码、QQ 音乐粘贴 Cookie、哔哩哔哩扫码，登录后可看歌单与收藏</span></div>' +
+        '<div class="lb-text"><b>还没登录？</b><span>三个平台账号互相独立：网易云、QQ 音乐、哔哩哔哩分别登录后可看歌单与收藏</span></div>' +
         '<div class="lb-actions">' +
         '<button class="pill primary" data-act="open-login" data-platform="netease">登录网易云</button>' +
         '<button class="pill" data-act="open-login" data-platform="qq">登录 QQ 音乐</button>' +
@@ -2816,6 +2816,73 @@
   let qrKey = null;
   let biliQrTimer = null;
   let biliQrKey = null;
+  const desktopPlatformLogin = Boolean(
+    window.sonisleHost && typeof window.sonisleHost.platformLogin === 'function'
+  );
+
+  async function browserPlatformLogin(platform) {
+    if (!desktopPlatformLogin) return;
+    const isNetease = platform === 'netease';
+    const btn = $(isNetease ? '#btnBrowserLoginNetease' : '#btnBrowserLoginQq');
+    const hint = $(isNetease ? '#browserLoginHintNetease' : '#browserLoginHintQq');
+    if (!btn || btn.disabled) return;
+    const original = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '请在弹出的登录窗口完成登录…';
+    if (hint) hint.textContent = '登录成功后窗口会自动关闭并同步账号。';
+    try {
+      const result = await window.sonisleHost.platformLogin(platform);
+      if (result && result.ok) {
+        await loadPlatforms();
+        closeModal('loginModal');
+        toast((isNetease ? '网易云' : 'QQ 音乐') + ' 登录成功');
+        render();
+        return;
+      }
+      const msg = (result && (result.error || result.message)) || '登录未完成';
+      if (hint) hint.textContent = msg;
+      if (msg !== '已取消登录') toast(msg);
+    } catch (e) {
+      const msg = (e && e.message) || '打开登录窗口失败';
+      if (hint) hint.textContent = msg;
+      toast(msg);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = original;
+    }
+  }
+
+  function setupPlatformLoginUI() {
+    if (!desktopPlatformLogin) return;
+    ['#platformLoginBoxNetease', '#platformLoginBoxQq'].forEach((sel) => {
+      const el = $(sel);
+      if (el) el.classList.remove('hidden');
+    });
+    const neLegacy = $('#neLegacyDetails');
+    if (neLegacy) {
+      neLegacy.open = false;
+      neLegacy.addEventListener('toggle', () => {
+        if (neLegacy.open) {
+          switchNeMode(currentNeMode || 'qr');
+        } else {
+          clearInterval(qrTimer);
+          qrTimer = null;
+          qrKey = null;
+        }
+      });
+    }
+    const qqLegacy = $('#qqLegacyDetails');
+    if (qqLegacy) qqLegacy.open = false;
+
+    const btnNe = $('#btnBrowserLoginNetease');
+    const btnQq = $('#btnBrowserLoginQq');
+    if (btnNe) btnNe.onclick = () => browserPlatformLogin('netease');
+    if (btnQq) btnQq.onclick = () => browserPlatformLogin('qq');
+    const hintNe = $('#browserLoginHintNetease');
+    const hintQq = $('#browserLoginHintQq');
+    if (hintNe) hintNe.textContent = '支持官方扫码、手机号验证码或密码登录，完成后自动保存。';
+    if (hintQq) hintQq.textContent = '支持 QQ 扫码或 QQ 账号登录，完成后自动换取音乐票据。';
+  }
 
   function openLogin(platform) {
     $('#loginModal').classList.add('open');
@@ -2825,8 +2892,8 @@
   function closeModal(id) {
     $('#' + id).classList.remove('open');
     if (id === 'loginModal') {
-      clearInterval(qrTimer); qrTimer = null;
-      clearInterval(biliQrTimer); biliQrTimer = null;
+      clearInterval(qrTimer); qrTimer = null; qrKey = null;
+      clearInterval(biliQrTimer); biliQrTimer = null; biliQrKey = null;
     }
   }
 
@@ -2837,7 +2904,10 @@
     $('#paneNetease').classList.toggle('hidden', platform !== 'netease');
     $('#paneQq').classList.toggle('hidden', platform !== 'qq');
     $('#paneBili').classList.toggle('hidden', platform !== 'bilibili');
-    if (platform === 'netease') switchNeMode(currentNeMode || 'qr');
+    if (platform === 'netease') {
+      const details = $('#neLegacyDetails');
+      if (!details || details.open) switchNeMode(currentNeMode || 'qr');
+    }
     if (platform === 'bilibili' && !biliQrKey) refreshBiliQr();
   }
 
@@ -2876,7 +2946,10 @@
     currentNeMode = mode;
     $$('#neModes .subtab').forEach((t) => t.classList.toggle('active', t.dataset.nemode === mode));
     $$('#paneNetease .nemode').forEach((d) => d.classList.toggle('hidden', d.dataset.mode !== mode));
-    if (mode === 'qr' && !qrKey) refreshQr();
+    if (mode === 'qr' && !qrKey) {
+      const details = $('#neLegacyDetails');
+      if (!details || details.open) refreshQr();
+    }
   }
 
   let codeTimer = null;
@@ -3654,6 +3727,7 @@
     LIKES.tab = state.settings.ui.likesTab || 'netease';
     setInterval(tickScrobble, 1000);
     bind();
+    setupPlatformLoginUI();
     await loadSavedPlayback();
     setPlayIcon();
     setSeekProgress();

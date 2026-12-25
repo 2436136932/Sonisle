@@ -1,7 +1,7 @@
 // 渲染进程与主进程之间的最小桥。
 //
 // 页面本身只与本地 HTTP 服务通信，这里只开放桌面端才有的能力：
-// 打开日志/数据目录、清理浏览器缓存、取应用版本。
+// 打开日志/数据目录、清理浏览器缓存、取应用版本、打开平台官方登录窗口。
 // 不暴露任何文件系统读写或 Node 接口。
 const { contextBridge, ipcRenderer } = require('electron')
 
@@ -18,4 +18,9 @@ contextBridge.exposeInMainWorld('sonisleHost', {
   getApiToken: () => ipcRenderer.invoke('api-token'),
   /** 退出应用，让退出后的替换脚本应用已下载的更新并自动重启。 */
   restartForUpdate: () => ipcRenderer.invoke('restart-for-update'),
+  /**
+   * 打开平台官方登录窗口（网易云手机 H5 / QQ 音乐 OAuth）。
+   * 登录窗口由主进程创建，Cookie 也只由主进程直接写入内置服务。
+   */
+  platformLogin: (platform) => ipcRenderer.invoke('platform-login', platform),
 })
