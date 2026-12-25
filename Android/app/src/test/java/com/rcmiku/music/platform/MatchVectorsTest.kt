@@ -14,7 +14,7 @@ import java.io.File
 
 /**
  * 与桌面端共用的换源打分向量。
- * 同一份 shared/match-vectors.json 也由 desktop/web/test/match-vectors.test.mjs 读取。
+ * 同一份 shared/match-vectors.json 也由 PC/web/test/match-vectors.test.mjs 读取。
  */
 class MatchVectorsTest {
 

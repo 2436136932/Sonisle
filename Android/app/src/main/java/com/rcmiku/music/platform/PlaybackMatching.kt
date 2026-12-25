@@ -5,7 +5,7 @@ import com.rcmiku.ncmapi.platform.PlatformTrack
 /**
  * 判断候选是否与目标歌曲是同一个版本，返回分数（-1 表示不匹配）。
  *
- * 与 desktop/web/lib/match.js 保持同一规则，并由 shared/match-vectors.json
+ * 与 PC/web/lib/match.js 保持同一规则，并由 shared/match-vectors.json
  * 的双端测试共同锁定，避免两边长时间迭代后悄悄漂移。
  */
 internal fun matchScore(target: PlatformTrack, candidate: PlatformTrack): Int {

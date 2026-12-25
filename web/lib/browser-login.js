@@ -2,7 +2,7 @@
 /**
  * 云服务器端“官方登录窗口”：
  *
- * 与桌面端 (desktop/electron/platform-login.js + main.js) 保持一致：
+ * 与桌面端 (PC/electron/platform-login.js + main.js) 保持一致：
  *   - 网易云：打开官方手机 H5 登录页（https://music.163.com/m/login），支持扫码 / 手机号 / 密码；
  *   - QQ 音乐：打开 QQ 互联 OAuth（QQConnectLogin.LoginServer/QQLogin 协议），扫码或 QQ 账号登录。
  *
