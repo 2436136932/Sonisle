@@ -182,7 +182,7 @@ fun ArtistScreen(
                             isActive = currentMediaId == song.id,
                             songIndex = index + 1,
                             modifier = Modifier.clickable {
-                                mediaController?.setPlaylist(it)
+                                mediaController?.setPlaylist(it, anchorSongId = song.id)
                                 mediaController?.playMediaAtId(song.id)
                             },
                             trailingContent = {

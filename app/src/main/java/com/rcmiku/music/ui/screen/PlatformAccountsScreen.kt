@@ -1,10 +1,10 @@
 package com.rcmiku.music.ui.screen
 
 import android.annotation.SuppressLint
+import android.os.Build
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
@@ -61,6 +61,7 @@ import com.rcmiku.music.constants.userIdKye
 import com.rcmiku.music.platform.PlatformManager
 import com.rcmiku.music.utils.FavoriteSongIdsUtil
 import com.rcmiku.music.utils.dataStore
+import com.rcmiku.music.utils.getDeviceID
 import com.rcmiku.ncmapi.platform.PlatformAccountState
 import com.rcmiku.ncmapi.platform.PlatformId
 import com.rcmiku.ncmapi.utils.CookieKeys
@@ -309,8 +310,6 @@ private fun PlatformLoginWebView(
                     continuation.resume(Unit)
                 }
             }
-            // 登录页可能把账号信息存在 localStorage，一并清掉。
-            WebStorage.getInstance().deleteAllData()
         }
         cookiesCleared = true
     }
@@ -372,7 +371,8 @@ private fun PlatformLoginWebView(
                             val cookies = collectCookies()
                             if (requiredCookiesPresent(cookies)) {
                                 completed = true
-                                PlatformManager.saveSession(platform, cookies)
+                                val session = cookies.withDeviceInfo()
+                                PlatformManager.saveSession(platform, session)
                                 Toast.makeText(context, "登录成功", Toast.LENGTH_SHORT).show()
                                 onSuccess(platform)
                             } else {
@@ -443,7 +443,8 @@ private fun PlatformLoginWebView(
                                 if (requiredCookiesPresent(cookies)) {
                                     if (completed) return
                                     completed = true
-                                    PlatformManager.saveSession(platform, cookies)
+                                    val session = cookies.withDeviceInfo()
+                                    PlatformManager.saveSession(platform, session)
                                     Toast.makeText(ctx, "登录成功", Toast.LENGTH_SHORT).show()
                                     onSuccess(platform)
                                     return
@@ -478,9 +479,14 @@ private fun PlatformLoginWebView(
                             domStorageEnabled = true
                             databaseEnabled = true
                             mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                            // QQ 的登录页在移动 UA 下会优先尝试拉起 QQ 客户端；
-                            // 用桌面 UA 让它走网页登录（账号密码 / 扫码）。
-                            userAgentString = DESKTOP_USER_AGENT
+                            // 网易云必须用手机 UA 才会进入可用的移动登录流程：
+                            // 桌面 UA 会把 /m/login 带到桌面首页的二维码弹层，扫码后
+                            // 不下发 MUSIC_U。QQ 则相反，桌面 UA 才能避开拉起客户端。
+                            userAgentString = if (platform == PlatformId.NETEASE) {
+                                WebSettings.getDefaultUserAgent(ctx)
+                            } else {
+                                DESKTOP_USER_AGENT
+                            }
                             useWideViewPort = true
                             loadWithOverviewMode = true
                         }
@@ -495,6 +501,13 @@ private fun PlatformLoginWebView(
         }
     }
 }
+
+/** 网易云请求头/ Cookie 需要与旧版登录页一致的设备信息，否则部分接口会降级。 */
+private fun Map<String, String>.withDeviceInfo(): Map<String, String> = this + mapOf(
+    CookieKeys.DEVICE_ID to getDeviceID(),
+    CookieKeys.OS_VER to Build.VERSION.RELEASE,
+    CookieKeys.MOBILE_NAME to Build.MODEL,
+)
 
 /**
  * 登录用的桌面 UA。

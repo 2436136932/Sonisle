@@ -318,12 +318,18 @@ class PlaybackService : MediaSessionService() {
     )
 
     private fun captureQueue(player: Player): QueueSnapshot? {
-        if (player.mediaItemCount <= 0) return null
+        val total = player.mediaItemCount
+        if (total <= 0) return null
         runCatching {
-            val items = (0 until player.mediaItemCount).map { player.getMediaItemAt(it).toBundle() }
+            val current = player.currentMediaItemIndex.coerceIn(0, total - 1)
+            val window = queueWindow(total, current)
+            // 只保存包含当前曲目的一段：旧版本可能已经留下上千首的大队列。
+            val items = (window.start until window.endExclusive).map {
+                player.getMediaItemAt(it).toBundle()
+            }
             return QueueSnapshot(
                 savedAt = System.currentTimeMillis(),
-                index = player.currentMediaItemIndex.coerceAtLeast(0),
+                index = window.anchorOffset,
                 position = player.currentPosition.coerceAtLeast(0),
                 repeatMode = player.repeatMode,
                 shuffle = player.shuffleModeEnabled,
@@ -385,12 +391,22 @@ class PlaybackService : MediaSessionService() {
                 val shuffle = parcel.readInt() != 0
                 val count = parcel.readInt()
                 if (count !in 1..2000) return null
-                val items = (0 until count).mapNotNull { parcel.readBundle(MediaItem::class.java.classLoader)?.let(MediaItem::fromBundle) }
-                if (items.size != count) return null
+                // 升级前可能已保存了上千首的队列 / 整张歌单。恢复时只取当前曲目
+                // 附近的安全窗口，避免旧版大快照继续拖慢启动或再次闪退。
+                val window = queueWindow(count, index.coerceIn(0, count - 1))
+                val items = ArrayList<MediaItem>(window.endExclusive - window.start)
+                for (i in 0 until count) {
+                    val bundle = parcel.readBundle(MediaItem::class.java.classLoader)
+                    if (i in window.start until window.endExclusive) {
+                        val item = bundle?.let(MediaItem::fromBundle) ?: return null
+                        items.add(item)
+                    }
+                }
+                if (items.isEmpty()) return null
                 // 超过 24 小时后平台直链可能已经过期：保留队列列表，但从头开始，不恢复旧进度。
                 val stale = System.currentTimeMillis() - savedAt > 24L * 60 * 60 * 1000
                 RestoredQueue(
-                    index = if (stale) 0 else index.coerceIn(0, items.lastIndex),
+                    index = if (stale) 0 else window.anchorOffset.coerceIn(0, items.lastIndex),
                     position = if (stale) 0L else position.coerceAtLeast(0),
                     repeatMode = repeatMode,
                     shuffle = shuffle,
@@ -407,21 +423,30 @@ class PlaybackService : MediaSessionService() {
         ioScope.launch {
             val restored = readQueueSnapshot() ?: return@launch
             withContext(Dispatchers.Main) {
-                if (player.mediaItemCount == 0) {
-                    player.setMediaItems(restored.items, restored.index, restored.position)
-                    player.repeatMode = restored.repeatMode
-                    player.shuffleModeEnabled = restored.shuffle
-                    player.prepare()
-                    val title = restored.items.getOrNull(restored.index)
-                        ?.mediaMetadata?.title?.toString().orEmpty()
-                    PlaybackRestore.publish(
-                        RestorePrompt(
-                            index = restored.index,
-                            positionMs = restored.position,
-                            stale = restored.stale,
-                            title = title,
+                runCatching {
+                    if (player.mediaItemCount == 0) {
+                        player.setMediaItems(restored.items, restored.index, restored.position)
+                        player.repeatMode = restored.repeatMode
+                        player.shuffleModeEnabled = restored.shuffle
+                        player.prepare()
+                        val title = restored.items.getOrNull(restored.index)
+                            ?.mediaMetadata?.title?.toString().orEmpty()
+                        PlaybackRestore.publish(
+                            RestorePrompt(
+                                index = restored.index,
+                                positionMs = restored.position,
+                                stale = restored.stale,
+                                title = title,
+                            )
                         )
+                    }
+                }.onFailure {
+                    // 服务启动时恢复旧队列失败不能把进程带走；丢掉坏快照，下次正常启动。
+                    DebugLog.append(
+                        "restore queue failed: ${it.javaClass.simpleName}: ${it.message?.take(200)}\n" +
+                            it.stackTraceToString().take(1600)
                     )
+                    runCatching { queueFile.delete() }
                 }
             }
         }

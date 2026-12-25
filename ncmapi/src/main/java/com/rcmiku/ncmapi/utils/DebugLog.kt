@@ -62,10 +62,29 @@ object DebugLog {
 
     @Synchronized
     fun export(): String {
-        val fromFile = runCatching {
-            logFile?.takeIf { it.exists() }?.readText()
-        }.getOrNull()
-        return if (!fromFile.isNullOrBlank()) fromFile else entries.joinToString("\n")
+        val parent = logFile?.parentFile
+        val current = runCatching {
+            logFile?.takeIf { it.exists() && it.length() > 0 }?.readText()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        // 闪退后进程被杀，下次启动时 init() 会把带崩溃堆栈的日志轮转为
+        // sonisle-log-prev.txt。只导出本次日志的话，用户复制到的永远只有
+        // 重启后的新日志，正好把最需要的崩溃堆栈漏掉。
+        val previous = runCatching {
+            parent?.let { File(it, PREV_NAME) }
+                ?.takeIf { it.exists() && it.length() > 0 }
+                ?.readText()
+        }.getOrNull()?.takeIf { it.isNotBlank() }
+        if (current == null && previous == null) return entries.joinToString("\n")
+        return buildString {
+            if (previous != null) {
+                append("=== 上次运行日志（闪退堆栈在这里） ===\n")
+                // 崩溃堆栈在文件末尾；限制长度，避免大日志塞满剪贴板。
+                append(previous.takeLast(96 * 1024))
+                if (!previous.endsWith("\n")) append('\n')
+                append("\n=== 本次运行日志 ===\n")
+            }
+            append(current ?: entries.joinToString("\n"))
+        }
     }
 
     /** 清空日志。 */

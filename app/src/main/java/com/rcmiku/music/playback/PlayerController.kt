@@ -10,6 +10,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
+import com.rcmiku.ncmapi.utils.DebugLog
 
 @UnstableApi
 object PlayerController {
@@ -54,7 +55,21 @@ object PlayerController {
             controllerFuture ?: MediaController.Builder(appContext, sessionToken).buildAsync()
                 .apply {
                     addListener(
-                        { controller = get() },
+                        {
+                            // 播放服务启动失败时 Future.get() 会抛 ExecutionException；
+                            // 这里不捕获会让主线程直接闪退，连“播放不了”的提示都看不到。
+                            try {
+                                controller = get()
+                            } catch (e: Exception) {
+                                DebugLog.append(
+                                    "controller connect failed: ${e.javaClass.simpleName}: " +
+                                        "${e.message?.take(200)} cause=${e.cause?.javaClass?.simpleName}:" +
+                                        "${e.cause?.message?.take(200)}"
+                                )
+                                // 允许下次回到前台/重建 Activity 时重新连接。
+                                controllerFuture = null
+                            }
+                        },
                         ContextCompat.getMainExecutor(appContext)
                     )
                 }

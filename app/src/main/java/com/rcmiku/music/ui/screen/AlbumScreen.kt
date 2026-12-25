@@ -234,7 +234,8 @@ fun AlbumScreen(
                             mediaController?.setPlaylist(
                                 it.songs,
                                 sourceId = it.album.id,
-                                sourceName = "album"
+                                sourceName = "album",
+                                anchorSongId = song.id,
                             )
                             mediaController?.playMediaAtId(song.id)
                         }, trailingContent = {

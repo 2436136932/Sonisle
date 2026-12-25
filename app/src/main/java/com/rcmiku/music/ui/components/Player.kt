@@ -128,8 +128,20 @@ fun Player(
     val shuffleMode = playerState?.shuffleModeEnabled == true
 
     LaunchedEffect(mediaId) {
-        playerState?.currentMediaItem?.mediaMetadata?.extras?.getString("song")?.let {
-            currentSong = json.decodeFromString<Song>(it)
+        val encoded = playerState?.currentMediaItem?.mediaMetadata?.extras?.getString("song")
+        if (encoded == null) {
+            // 切到没有 song 扩展的平台曲目时，别继续显示上一首的歌手/专辑面板。
+            currentSong = null
+        } else {
+            // 队列可能来自旧版本或旧快照，损坏的 JSON 不能让播放页闪退。
+            runCatching { json.decodeFromString<Song>(encoded) }
+                .onSuccess { currentSong = it }
+                .onFailure {
+                    currentSong = null
+                    com.rcmiku.ncmapi.utils.DebugLog.append(
+                        "player song decode failed: mediaId=$mediaId reason=${it.message}"
+                    )
+                }
         }
     }
 

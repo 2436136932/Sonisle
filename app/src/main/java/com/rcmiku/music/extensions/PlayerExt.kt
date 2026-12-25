@@ -5,6 +5,8 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import com.rcmiku.music.constants.currentPlayMediaIdKey
+import com.rcmiku.music.playback.QueueWindow
+import com.rcmiku.music.playback.queueWindow
 import com.rcmiku.music.utils.SongListUtil
 import com.rcmiku.music.utils.dataStore
 import com.rcmiku.music.utils.get
@@ -36,13 +38,33 @@ fun Player.init(context: Context) {
     }
 }
 
-fun Player.setPlaylist(songs: List<Song>, sourceId: Long = 0L, sourceName: String = "list") {
-    if (cacheSongs.value != songs || cacheSourceId != sourceId || cacheSourceName != sourceName) {
-        cacheSongs.value = songs
+/**
+ * 把歌曲列表放进播放器队列。
+ *
+ * [anchorSongId] 是用户点击的那首：列表超过安全上限时围绕它截取一段，
+ * 避免把整张千首歌单一次性塞进播放器导致主线程卡顿或闪退。
+ */
+fun Player.setPlaylist(
+    songs: List<Song>,
+    sourceId: Long = 0L,
+    sourceName: String = "list",
+    anchorSongId: Long? = null,
+) {
+    val anchorIndex = anchorSongId
+        ?.let { id -> songs.indexOfFirst { it.id == id }.takeIf { it >= 0 } }
+        ?: 0
+    val window: QueueWindow = queueWindow(songs.size, anchorIndex)
+    val queued = if (window.endExclusive - window.start == songs.size) {
+        songs
+    } else {
+        songs.subList(window.start, window.endExclusive).toList()
+    }
+    if (cacheSongs.value != queued || cacheSourceId != sourceId || cacheSourceName != sourceName) {
+        cacheSongs.value = queued
         cacheSourceId = sourceId
         cacheSourceName = sourceName
-        setMediaItems(songs.toMediaItemList(sourceId = sourceId, sourceName = sourceName))
-        SongListUtil.saveSongList(songs)
+        setMediaItems(queued.toMediaItemList(sourceId = sourceId, sourceName = sourceName))
+        SongListUtil.saveSongList(queued)
     }
 }
 

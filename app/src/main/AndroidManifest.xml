@@ -10,6 +10,10 @@
     <!-- 应用内更新：把下载好的 APK 交给系统安装器。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
+    <!-- 网易云歌曲直链仍可能返回 http://m7xx.music.126.net/（含登录后的完整
+         音质地址），第三方换源也常回 http。禁止明文会让 ExoPlayer 在每个
+         音源上报 ERROR_CODE_IO_CLEARTEXT_NOT_PERMITTED，全部歌曲无法播放。
+         这里恢复为允许明文，HTTPS 地址仍优先按 HTTPS 访问。 -->
     <application
         android:name=".JetMeloApp"
         android:allowBackup="false"
@@ -21,7 +25,7 @@
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
         android:theme="@style/Theme.JetMelo"
-        android:usesCleartextTraffic="false"
+        android:usesCleartextTraffic="true"
         android:windowSoftInputMode="adjustResize"
         tools:targetApi="tiramisu">
         <activity

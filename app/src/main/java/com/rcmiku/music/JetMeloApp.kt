@@ -1,6 +1,8 @@
 package com.rcmiku.music
 
+import android.app.ActivityManager
 import android.app.Application
+import android.os.Build
 import androidx.media3.common.util.UnstableApi
 import coil3.ImageLoader
 import coil3.PlatformContext
@@ -61,6 +63,39 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
         }
     }
 
+    /**
+     * 记录上一次进程退出的系统原因。
+     *
+     * Java 未捕获异常能由 crashLogger 写堆栈；但 native 崩溃、ANR、系统杀进程
+     * 不会经过 Java 异常处理器。这里把系统保存的退出原因/轨迹（Android 11+）
+     * 带进诊断日志，避免只能看到“闪退”两个字。
+     */
+    private fun logPreviousExitReasons() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        runCatching {
+            val activityManager = getSystemService(ActivityManager::class.java) ?: return
+            val selfProcess = applicationInfo.processName ?: packageName
+            val recent = activityManager.getHistoricalProcessExitReasons(packageName, 0, 3)
+            val now = System.currentTimeMillis()
+            recent.forEach { info ->
+                if (info.processName != selfProcess) return@forEach
+                if (now - info.timestamp > 7L * 24 * 60 * 60 * 1000) return@forEach
+                val trace = runCatching {
+                    info.traceInputStream?.bufferedReader()?.use { it.readText() }?.takeLast(4000)
+                }.getOrNull()
+                com.rcmiku.ncmapi.utils.DebugLog.append(
+                    "previous exit: ageMin=${(now - info.timestamp) / 60_000} " +
+                        "reason=${info.reason} status=${info.status} desc=${info.description} " +
+                        "trace=${trace.orEmpty()}"
+                )
+            }
+        }.onFailure {
+            com.rcmiku.ncmapi.utils.DebugLog.append(
+                "read previous exit reasons failed: ${it.javaClass.simpleName}: ${it.message?.take(160)}"
+            )
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         // 日志必须先落盘，否则闪退时拿不到任何线索。
@@ -74,6 +109,7 @@ class JetMeloApp : Application(), SingletonImageLoader.Factory {
             )
         }
         installCrashLogger()
+        logPreviousExitReasons()
         UpdateManager.onAppStart(this)
         warmUpPreferences(this)
         PlayerController.init(this)

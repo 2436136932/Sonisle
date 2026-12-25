@@ -228,7 +228,8 @@ fun PlaylistScreen(
                             modifier = Modifier.clickable {
                                 mediaController?.setPlaylist(
                                     it.playlist.tracks,
-                                    sourceId = it.playlist.id
+                                    sourceId = it.playlist.id,
+                                    anchorSongId = song.id,
                                 )
                                 mediaController?.playMediaAtId(song.id)
                             },

@@ -53,6 +53,8 @@ class MainActivity : ComponentActivity() {
             window.isNavigationBarContrastEnforced = false
         }
         playerController = PlayerController
+        // Application 里首次绑定若失败（播放服务正在重启/被系统清理），这里补一次重连。
+        playerController.init(this)
         setContent {
             playerController.controller?.let {
                 val next = playerController.ensureState(applicationContext)
@@ -96,6 +98,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 上次绑定失败（例如播放服务被系统回收）时，回到前台再补一次。
+        playerController.init(this)
         // 从“安装未知应用”设置页返回后，若已授权则继续拉起系统安装器。
         UpdateManager.onResume(this)
     }
