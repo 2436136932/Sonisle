@@ -76,7 +76,7 @@ if (existsSync(webDir)) {
   if (links.length) {
     throw new Error(
       `网页层里有 ${links.length} 个符号链接/junction，打包后会失效。\n` +
-        `请改用扁平安装：cd desktop/web && npm install --omit=dev\n` +
+        `请改用扁平安装：cd PC/web && npm install --omit=dev\n` +
         `前几个：${links.slice(0, 3).join(', ')}`
     )
   }

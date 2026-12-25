@@ -6,9 +6,9 @@ import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 const root = process.argv[2] || process.cwd()
-const androidApi = join(root, 'ncmapi/src/main/java/com/rcmiku/ncmapi/api/ApiClient.kt')
-const androidScreens = join(root, 'app/src/main/java/com/rcmiku/music/ui/screen')
-const webServer = join(root, 'desktop/web/server.js')
+const androidApi = join(root, 'Android/ncmapi/src/main/java/com/rcmiku/ncmapi/api/ApiClient.kt')
+const androidScreens = join(root, 'Android/app/src/main/java/com/rcmiku/music/ui/screen')
+const webServer = join(root, 'PC/web/server.js')
 
 function routesFromAndroid() {
   const src = readFileSync(androidApi, 'utf8')

@@ -23,12 +23,15 @@ Sonisle 是一个完全用 Kotlin + Jetpack Compose 编写的网易云音乐第�
 
 > Sonisle 是非官方客户端。
 
-## 两个平台
+## 仓库目录
 
-从 3.9.0 起，每个版本同时发布 **Android APK** 与 **Windows 便携版 EXE**，版本号一致。
+从 3.9.0 起，每个版本同时发布 **Android APK** 与 **Windows 便携版 EXE**，版本号一致。仓库按端拆成三个互相独立的大目录：
 
-- **Android**：Kotlin + Jetpack Compose + Media3，直接连接网易云接口，无需自建服务
-- **Windows**：Electron 外壳 + 本地 Node 服务（`desktop/web`），便携版免安装，数据与日志写在 exe 同目录
+- **`Android/`**：Kotlin + Jetpack Compose + Media3 的 Android 工程
+- **`PC/`**：Electron 外壳 + 自带的网页层（`PC/web/`），构建 Windows 便携版
+- **`web/`**：云服务器网页端源码，可独立部署到 `/opt/sonisle-web`，与 PC / Android 构建互不影响
+
+> 云服务器官方登录（网易云官方手机登录页 / QQ 互联授权页）只位于 `web/lib/browser-login.js` 及云端的 `web/` 页面代码中，不会进入 PC 或 Android 构建。
 
 #### Windows 便携版怎么用
 
@@ -46,13 +49,14 @@ data\                  账号、设置、日志
 - 单独把 exe 移到别处，会在新位置重新解压一次
 - 两端共用同一套换源与搜索逻辑，都能跨平台换源播放
 
-### 关于 Web 仓库
+### 关于网页层
 
-网页层原先独立在 [Sonisle-web](https://github.com/2436136932/Sonisle-web)，现已并入本仓库的 `desktop/web`。
+PC 端内置网页层位于 `PC/web/`，云服务器网页端位于 `web/`。两套网页代码现在互相独立：
 
-并入原因：桌面端打包前需要克隆网页层，一旦本地克隆落后，上传改动会覆盖别人刚推的提交（真实发生过）。并入后只有一个源，构建也不再依赖网络。
+- 修改 `PC/web/` 只影响 PC 端下次构建
+- 修改 `web/` 只影响云服务器网页端
 
-原仓库的逐次提交历史未一并导入，内容完整保留，来源与取舍见 [`desktop/web/UPSTREAM.md`](desktop/web/UPSTREAM.md)。原仓库建议保留为只读存档。
+网页层原先独立在 [Sonisle-web](https://github.com/2436136932/Sonisle-web)，历史来源见 [`PC/web/UPSTREAM.md`](PC/web/UPSTREAM.md)。原仓库建议保留为只读存档。
 
 ## 功能特性
 
@@ -119,7 +123,7 @@ Sonisle 会读取本仓库的 GitHub Releases 来判断是否有新版本：
 
 ### 如何发布后续版本
 
-1. 修改 [应用构建配置](app/build.gradle.kts)：提高 `versionCode`，并更新 `versionName`（例如从 `3.0.1` 更新到 `3.0.2`）。
+1. 修改仓库根目录的 [version.json](version.json)：提高 `versionCode`，并更新 `versionName`（例如从 `3.0.1` 更新到 `3.0.2`）；Android 与 PC 都从这一个文件读取版本号。
 2. 使用**与已发布版本相同的签名密钥和包名**构建 Release APK。请离线备份密钥库和密码，不要上传到公开仓库。
 3. 在 GitHub 创建正式 Release（非草稿、非预发布），标签与 `versionName` 一致并加上 `v` 前缀，例如 `v3.0.2`。上传 `Sonisle-3.0.2.apk`，填写更新说明并设为最新版本。旧版应用下次检查时即可发现它。
 
@@ -141,7 +145,7 @@ git clone https://github.com/2436136932/Sonisle.git
 cd Sonisle
 ```
 
-在项目根目录创建 `local.properties`，写入 SDK 路径与签名信息：
+在 `Android/` 目录创建 `local.properties`，写入 SDK 路径与签名信息：
 
 ```properties
 sdk.dir=/path/to/Android/Sdk
@@ -154,9 +158,11 @@ RELEASE_KEY_PASSWORD=你的密码
 
 > 若只想构建未签名的包，可以省略 `RELEASE_*` 四项，此时 `assembleRelease` 会产出未签名 APK。
 
-然后执行：
+然后进入 `Android/` 执行：
 
 ```bash
+cd Android
+
 # 调试包
 ./gradlew :app:assembleDebug
 
@@ -175,36 +181,42 @@ dist/
 ```
 
 每发一版都会多一个带版本号的文件，堆久了就分不清哪个是最新的，所以构建后会自动清理。
-桌面端 `pnpm run dist` 已把清理接进流程；单独执行用 `pnpm run clean`，
+PC 端在 `PC/` 目录执行 `pnpm run dist`（会调用仓库根的清理脚本）；单独执行用 `pnpm run clean`，
 或直接跑：
 
 ```bash
 node tools/clean-artifacts.mjs
 ```
 
-它会做三件事：删掉旧版本安装包、删除 `desktop/dist` 里的构建中间件（`win-unpacked` 等，
+它会做三件事：删掉旧版本安装包、删除 `PC/dist` 里的构建中间件（`win-unpacked` 等，
 随时可重建）、把最新产物复制到 `dist/` 并生成 SHA-256 校验文件。
 
-产物位于 `app/build/outputs/apk/`。
+APK 产物位于 `Android/app/build/outputs/apk/`；PC 打包输出位于 `PC/dist/`，最终统一复制到仓库根 `dist/`。
 
 ### 项目结构
 
 ```
-app/                    # UI 层：Compose 界面、播放器、ViewModel
- └─ src/main/java/com/rcmiku/music
-     ├─ ui/            # 屏幕、组件、主题、图标
-     ├─ playback/      # Media3 播放服务与播放状态
-     ├─ platform/      # 多平台统一入口、媒体项转换
-     ├─ offline/       # 离线下载与本地播放
-     ├─ update/        # 应用内更新检查
-     └─ utils/         # DataStore、缓存等工具
-ncmapi/                 # 接口层
- └─ platform/           # 平台抽象与四个平台实现
-     ├─ netease/       # 网易云（WEAPI / EAPI 加密）
-     ├─ qq/            # QQ 音乐
-     └─ bilibili/      # 哔哩哔哩
+Android/                # Android 工程（Gradle 根目录）
+ ├─ app/                # UI、播放器、离线、更新
+ ├─ ncmapi/             # 三平台接口层
+ ├─ gradle/             # Wrapper 与版本目录
+ └─ gradlew / gradlew.bat
+PC/                     # Windows 便携版
+ ├─ electron/           # 主进程、preload、官方登录窗口、更新替换
+ ├─ web/                # PC 内置的网页层（独立于云端 web/）
+ ├─ scripts/            # 打包、版本同步、便携 exe 生成
+ ├─ build/              # 图标、启动器源码
+ └─ test/
+web/                    # 云服务器网页端（独立部署）
+ ├─ server.js
+ ├─ lib/                # 接口层与 browser-login.js（云端官方登录）
+ ├─ public/             # 页面与静态资源
+ ├─ deploy/             # systemd / nginx 示例
+ └─ test/
+shared/                 # 两端共用的匹配测试向量
 design/                 # 图标源文件与导出资源
-tools/make_icons.py     # 由 design/sonisle-icon.png 生成各密度启动图标
+tools/                  # 发布与对照脚本
+version.json            # Android / PC 共用版本号
 ```
 
 ### 扩展新平台

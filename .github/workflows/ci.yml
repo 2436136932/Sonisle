@@ -17,8 +17,9 @@ jobs:
       - run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager "platforms;android-35" "build-tools;35.0.0"
-      - run: chmod +x gradlew
+      - run: chmod +x Android/gradlew
       - run: ./gradlew :ncmapi:testDebugUnitTest :app:testDebugUnitTest --console=plain
+        working-directory: Android
 
   desktop:
     runs-on: windows-latest
@@ -27,14 +28,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - run: npm ci --prefix desktop/web --omit=dev
+      - run: npm ci --prefix PC/web --omit=dev
       - shell: bash
-        run: node --test desktop/test/*.test.mjs desktop/web/test/*.test.mjs
+        run: node --test PC/test/*.test.mjs PC/web/test/*.test.mjs
       - shell: bash
         run: |
           "/c/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe" \
             /nologo /target:library /platform:x64 /optimize+ /codepage:65001 \
-            /out:desktop/build/launcher/check.dll \
-            desktop/build/launcher/SonisleLauncher.cs \
+            /out:PC/build/launcher/check.dll \
+            PC/build/launcher/SonisleLauncher.cs \
             /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll \
             /r:System.Windows.Forms.dll /r:System.Drawing.dll

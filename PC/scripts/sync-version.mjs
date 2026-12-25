@@ -1,4 +1,4 @@
-// 让 desktop/package.json 的 version 与仓库根 version.json 一致。
+// 让 PC/package.json 的 version 与仓库根 version.json 一致。
 //
 // 手机端与便携版必须同版本发布，两边各写一遍必然会漂移。
 // electron-builder 从 package.json 读版本，所以打包前先同步到这里。

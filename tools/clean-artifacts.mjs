@@ -6,7 +6,7 @@
 //   dist/Sonisle-<ver>.apk (+ .sha256)
 //   dist/Sonisle-<ver>.exe (+ .sha256)
 //
-// desktop/dist 是 electron-builder 的输出目录，这里只留最新那个 exe，
+// PC/dist 是 electron-builder 的输出目录，这里只留最新那个 exe，
 // 其余构建中间件（win-unpacked、builder-debug.yml、测试残留的 data）一并清掉。
 // 中间件随时能重建，留着只会让"最新是哪个"变得难以辨认。
 import { existsSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync } from 'node:fs'
@@ -24,7 +24,7 @@ if (!/^\d+\.\d+\.\d+$/.test(version)) {
 }
 
 const distRoot = join(root, 'dist')
-const distDesktop = join(root, 'desktop', 'dist')
+const distDesktop = join(root, 'PC', 'dist')
 
 // 判断某个文件名是否属于"安装包/校验文件"，且是否是最新那一版。
 // 同时识别历史遗留的形态：安装版 Setup.exe、NSIS 中间产物、blockmap。
@@ -90,13 +90,13 @@ for (const trace of ['data', 'Sonisle-app', 'Sonisle-app.old', 'Sonisle-app.new'
   }
 }
 // 2. 清掉桌面端输出目录里的旧安装包与中间件
-prune(distDesktop, 'desktop/dist')
+prune(distDesktop, 'PC/dist')
 // 安装版已不再产出；历史构建可能留下 Setup.exe / blockmap / NSIS 中间产物。
 if (existsSync(distDesktop)) {
   for (const name of readdirSync(distDesktop)) {
     if (/(^Sonisle-.*-Setup\.exe(\.blockmap)?$)|(\.nsis\.7z$)|(^__uninstaller-)/.test(name)) {
       rmSync(join(distDesktop, name), { recursive: true, force: true })
-      console.log(`[clean] desktop/dist: 移除安装版残留 ${name}`)
+      console.log(`[clean] PC/dist: 移除安装版残留 ${name}`)
     }
   }
 }
@@ -112,12 +112,12 @@ for (const junk of [
   const p = join(distDesktop, junk)
   if (existsSync(p)) {
     rmSync(p, { recursive: true, force: true })
-    console.log(`[clean] desktop/dist: 移除中间件 ${junk}`)
+  console.log(`[clean] PC/dist: 移除中间件 ${junk}`)
   }
 }
 
 // 3. 把最新产物统一放到仓库根 dist
-publish(join(root, 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'), `Sonisle-${version}.apk`)
+publish(join(root, 'Android', 'app', 'build', 'outputs', 'apk', 'release', 'app-release.apk'), `Sonisle-${version}.apk`)
 publish(join(distDesktop, `Sonisle-${version}.exe`), `Sonisle-${version}.exe`)
 
 console.log(`[clean] 完成：dist 只保留 ${version} 的安装包`)

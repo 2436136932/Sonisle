@@ -19,7 +19,7 @@ plugins {
  * 两边各写一遍迟早会不一致，所以统一从这里读。
  */
 val appVersion = JsonSlurper()
-    .parseText(rootProject.file("version.json").readText()) as Map<*, *>
+    .parseText(rootProject.file("../version.json").readText()) as Map<*, *>
 val appVersionCode = (appVersion["versionCode"] as Number).toInt()
 val appVersionName = appVersion["versionName"] as String
 

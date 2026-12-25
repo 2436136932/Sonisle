@@ -18,10 +18,15 @@ gen/
 # Ignore gradle files
 .gradle/
 build/
+# PC 端的图标和启动器源码属于仓库内容，只忽略真正的构建产物
+!/PC/build/
+!/PC/build/launcher/
+!/PC/build/launcher/SonisleLauncher.cs
+!/PC/build/icon.ico
 
 # Local configuration file (sdk path, etc)
 local.properties
-/keystore/
+/Android/keystore/
 *.jks
 *.keystore
 *.p12

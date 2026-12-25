@@ -26,7 +26,7 @@ commit: 00a835be4bdb83b2093422ba1cd0b0e35f51f3bf
 这个目录的 `node_modules` **必须用 npm 扁平安装**：
 
 ```bash
-cd desktop/web
+cd PC/web
 npm install --omit=dev
 ```
 

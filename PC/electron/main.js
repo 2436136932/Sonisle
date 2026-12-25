@@ -1,6 +1,6 @@
 // Sonisle 便携版主进程。
 //
-// 结构：本进程负责窗口与生命周期，网页与接口层由 desktop/web 里的
+// 结构：本进程负责窗口与生命周期，网页与接口层由 PC/web 里的
 // server.js 提供，用 ELECTRON_RUN_AS_NODE 起在子进程里，
 // 这样不必额外打包一份 Node。
 const { app, BrowserWindow, dialog, shell, ipcMain, session } = require('electron')

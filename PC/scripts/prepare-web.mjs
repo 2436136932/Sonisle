@@ -1,6 +1,6 @@
-// 网页层已并入本仓库（desktop/web），不再从远端克隆。
+// PC 内置网页层位于 PC/web，不再从远端克隆。
 //
-// 之前是 git ignore 掉 desktop/web、打包前从 Sonisle-web 浅克隆。
+// 之前是 git ignore 掉网页层、打包前从 Sonisle-web 浅克隆。
 // 那样有两个问题：一是构建必须联网；二是本地克隆一旦落后，改动上传就会
 // 覆盖别人刚推的提交（本仓库真实踩过这个坑）。并入后只有一个源。
 //
@@ -18,7 +18,7 @@ const missing = required.filter((rel) => !existsSync(join(webDir, rel)))
 if (missing.length) {
   throw new Error(
     `网页层不完整，缺少: ${missing.join(', ')}\n` +
-      '它应该是本仓库的一部分（desktop/web）；如果目录被删掉了，从仓库重新检出即可。'
+      '它应该是本仓库的一部分（PC/web）；如果目录被删掉了，从仓库重新检出即可。'
   )
 }
 
